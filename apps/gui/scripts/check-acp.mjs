@@ -66,7 +66,7 @@ import {routeCanonicalChat} from './fixtures/canonical-chat-routes.mjs';
 //      opened and the diff and the output are read back — a title that
 //      claims to open is not the same as one that does.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { createServer } from "vite";
 import { fileURLToPath } from "node:url";
 
 import { chromium } from "playwright-core";
@@ -313,21 +313,12 @@ const inkDistance=(a,b)=>{
   const left=lab(a),right=lab(b);return left&&right?Math.hypot(...left.map((value,index)=>value-right[index])):null;
 };
 
+async function checkConversations() {
 let vite = null;
 let browser = null;
 try {
-  vite = spawn("npx", ["vite", "--port", String(PORT), "--strictPort"], {
-    cwd: gui, stdio: ["ignore", "pipe", "pipe"],
-  });
-  let gone = null;
-  vite.on("exit", (code) => (gone = `vite exited with ${code} — is ${PORT} already taken?`));
-  let ready = false;
-  vite.stdout.on("data", (d) => (ready ||= String(d).includes(`:${PORT}`)));
-  for (let i = 0; i < 150 && !ready; i++) {
-    if (gone) throw new Error(gone);
-    await wait(100);
-  }
-  if (!ready) throw new Error(`vite never came up on ${PORT}`);
+  vite = await createServer({root: gui, server: {port: PORT, strictPort: true, hmr: false}});
+  await vite.listen();
 
   browser = await chromium.launch({ channel: "chrome", headless: true, args: ["--no-proxy-server"] });
 
@@ -398,7 +389,7 @@ try {
     };
   };
 
-  const look = async ({ scheme, motion, frames: override, paste = false, openTools = false, send = false }) => {
+  const look = async ({ scheme, motion, frames: override, paste = false, openTools = false, send = false, startup = false }) => {
     const feed = override ?? frames;
     const ctx = await browser.newContext({
       viewport: { width: WIDE, height: 900 },
@@ -499,7 +490,9 @@ try {
       assert.equal(uploads.length,0,'Files stay in the draft until Send');
       await stack.click();
     }
-    const controls = await inspectControls(page);
+    // Opening settings would disturb the very first view of the conversation.
+    if (startup) await page.locator('[data-chat-column]').first().waitFor();
+    const controls = startup ? {} : await inspectControls(page);
     const out = {...await page.evaluate(probe), ...controls};
     if (paste && !send) {
       assert(await page.locator('[data-chat-send]').isDisabled(),'A draft waits for the agent handshake before sending');
@@ -530,7 +523,7 @@ try {
     const frames = [{ kind: "agent", name: "reg", replays, images: false, embeds: false, lists: false, needs_login: legacy }];
     if (legacy) frames.push({kind:"capabilities", capabilities:{authMethods:[{type:"agent",id:"login",name:"Sign in"}]}});
     if (!replays) frames.push({kind:"note",update:{update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:"Captured NoLoad history"}}}});
-    const m = await look({ scheme: "dark", motion: "no-preference", frames, send: legacy });
+    const m = await look({ scheme: "dark", motion: "no-preference", frames, send: legacy, startup: true });
     assert.deepEqual(m.errs, [], label);
     assert(m.column && m.input, label);
     if (!replays) assert(m.text.includes("Captured NoLoad history"), label);
@@ -538,6 +531,9 @@ try {
     assert(!m.text.includes(words.chat_needs_login) && !m.text.includes(words.chat_empty), label);
     if (legacy) assert.deepEqual(m.sent.map(body => body?.text), ["看看这个"], "send the first message exactly once");
   }
+
+  console.log("PASS empty conversation, legacy login options, first send and captured history");
+  if (process.argv.includes("--startup-only")) return;
 
   // ── the mode marker ──────────────────────────────────────────────
   //
@@ -1436,9 +1432,12 @@ try {
   }
 } finally {
   if (browser) await browser.close();
-  if (vite) vite.kill("SIGTERM");
+  await vite?.close();
+}
 }
 
-if (!process.exitCode) {
+await checkConversations();
+
+if (!process.exitCode && !process.argv.includes("--startup-only")) {
   console.log("acp gate: the protocol's states reach the screen as states");
 }

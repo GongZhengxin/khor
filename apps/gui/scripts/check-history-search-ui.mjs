@@ -9,6 +9,7 @@ import {createServer} from 'vite';
 import {chromium} from 'playwright-core';
 
 const gui = fileURLToPath(new URL('..', import.meta.url));
+const startupOnly = process.argv.includes('--startup-only');
 const rangeCapOnly=process.argv.includes('--range-cap-only');
 const rangeOnly=rangeCapOnly || process.argv.includes('--range-only');
 const evidence = process.env.HISTORY_SEARCH_UI_EVIDENCE;
@@ -202,6 +203,7 @@ function transport({capSize}) {
   }});
 }
 
+async function checkHistory() {
 let server, browser, page;
 const passed = name => {results.push(name);console.log('PASS', name);};
 const until = async (check, label) => {const deadline = Date.now() + 15000;while (!await check()) {assert(Date.now() < deadline, label);await new Promise(resolve => setTimeout(resolve, 30));}};
@@ -214,8 +216,16 @@ try {
   await page.goto(`http://127.0.0.1:23841/${fixture.split('/').at(-1)}/index.html`);
   await page.waitForFunction(()=>!!window.__probe);
   const words = await page.evaluate(() => window.__probe.words());
-  if(!rangeOnly){
-  await page.locator('[data-history-find-open]').click();
+  const openFind = async () => {
+    await page.waitForFunction(() => !!document.querySelector('[data-chat-searchable]')?.__find);
+    const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.userAgent));
+    await page.locator('[data-chat-searchable]').dispatchEvent('keydown', {
+      key: 'f', code: 'KeyF', ctrlKey: !mac, metaKey: mac,
+    });
+    await page.locator('[data-history-search]').waitFor();
+  };
+  if(!rangeOnly && !startupOnly){
+  await openFind();
   const field = page.locator('[data-history-search] input');
   const submit = () => page.getByRole('button', {name: words.search_open, exact: true}).click();
   await field.fill('needleOld');await submit();
@@ -289,7 +299,7 @@ try {
   await page.evaluate(() => window.__probe.change('bind-B'));
   await until(() => page.evaluate(() => window.__historyWire.calls.some(call => call.cmd === 'history_page' && call.args.binding === 'bind-B')), 'new source reader');
   await page.evaluate(() => window.__historyWire.release());
-  if (!await page.locator('[data-history-search]').count()) await page.locator('[data-history-find-open]').click();
+  if (!await page.locator('[data-history-search]').count()) await openFind();
   await field.fill('needleOld');await submit();await page.locator('[data-history-find-hit]').filter({hasText: 'B row 50'}).waitFor();
   assert.equal(await page.locator('[data-history-find-hit]').filter({hasText: 'A row 50'}).count(), 0);
   assert.equal(await page.evaluate(() => window.__historyWire.clipboard.text), 'OWNER_BARRIER', 'retired copy must not deliver its old source text');
@@ -328,7 +338,7 @@ try {
     assert.equal(await page.evaluate(() => window.__historyWire.calls.filter(call => call.cmd === 'history_page').length), count, 'old empty response must not continue scanning while hidden');
     if (mode === 'document') {
       await page.evaluate(() => window.__historyWire.hidden(false));
-      await page.locator('[data-history-find-open]').click();
+      await openFind();
     }
   }
   await page.evaluate(() => {window.__historyWire.capture('before-unmount');window.__probe.show(false);});
@@ -337,6 +347,8 @@ try {
   assert.deepEqual(await page.evaluate(() => window.__historyWire.unknown), []);
   assert.deepEqual(errors, []);
   passed('existing visibility and unmount retire worker and source leases');
+  }
+  if (!rangeOnly) {
   await page.evaluate(() => {
     window.__probe.change('bind-controls-A');
     window.__probe.show(true);
@@ -359,6 +371,8 @@ try {
   await preview.getByRole('button',{name:words.history_export,exact:true}).click();
   await until(()=>page.evaluate(()=>Object.values(window.__historyWire.jobs).some(job=>job.binding==='bind-preview-A'&&job.saved)),'an oversized preview exports the original after transport recovery');
   passed('read failures retry, preview limits export, and neither exposes vendor JSON');
+  assert.deepEqual(errors, []);
+  if (startupOnly) return;
   }
 
   // One existing service/real ChatView: the older SDK chunk extends the same
@@ -490,7 +504,10 @@ try {
   const stats = page ? await page.evaluate(() => ({calls: window.__historyWire?.calls, unknown: window.__historyWire?.unknown, leases: window.__historyWire?.leases, jobs: window.__historyWire?.jobs, clipboard: window.__historyWire?.clipboard, order:window.__historyWire?.order.slice(-32),heldKey:window.__historyWire?.heldKey,heldCursor:window.__historyWire?.heldCursor,trace: window.__historyWire?.trace})).catch(() => null) : null;
   const cleanup = await Promise.allSettled([browser?.close(), server?.close()]);rmSync(fixture, {recursive: true, force: true});
   const after = fingerprint();writeFileSync(join(evidence, 'source-after.json'), JSON.stringify(after, null, 2));
-  writeFileSync(join(evidence, 'report.json'), JSON.stringify({results, errors, stats, cleanup: cleanup.map(row => row.status), stable: JSON.stringify(before) === JSON.stringify(after), fixtureRemoved: !readdirSync(gui).includes(fixture.split('/').at(-1)), scope: 'production UI/worker; API and clipboard sink only; not actual WK/OS Save or device touch',selection:{rangeOnly,rangeCapOnly}}, null, 2));
+  writeFileSync(join(evidence, 'report.json'), JSON.stringify({results, errors, stats, cleanup: cleanup.map(row => row.status), stable: JSON.stringify(before) === JSON.stringify(after), fixtureRemoved: !readdirSync(gui).includes(fixture.split('/').at(-1)), scope: 'production UI/worker; API and clipboard sink only; not actual WK/OS Save or device touch',selection:{rangeOnly,rangeCapOnly,startupOnly}}, null, 2));
   assert(cleanup.every(row => row.status === 'fulfilled'), 'owned browser/server cleanup failed');
   assert.deepEqual(after, before, 'source/gen changed during browser verification');
 }
+}
+
+await checkHistory();
