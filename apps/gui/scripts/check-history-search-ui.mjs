@@ -35,7 +35,7 @@ function transport({capSize}) {
   const bytes = encoder.encode(JSON.stringify({kind: 'prompt', turn: 'fixture', text: 'x'.repeat(70000) + 'giantNeedle中文🙂' + 'z'.repeat(50000), images: [], files: []}) + '\n');
   const broken = encoder.encode('{invalid:' + 'q'.repeat(70000) + '\n');
   const ref = (bad = false, tag = 'A') => ({start: bad ? 1_281_000_000 : 1_280_000_000, end: (bad ? 1_281_000_000 : 1_280_000_000) + (bad ? broken.length : bytes.length), cursor: `${bad ? 'raw-bad' : 'raw-good'}:${tag}`, missing_start: false, missing_end: false, item: null});
-  const wire = window.__historyWire = {calls: [], unknown: [], leases: {}, jobs: {}, held: null, heldKey: null, heldCursor: null, mode: null, trace: [], holdCopy: false, holdInitial: false,
+  const wire = window.__historyWire = {calls: [], unknown: [], leases: {}, held: null, heldKey: null, heldCursor: null, mode: null, trace: [], holdCopy: false, holdInitial: false,
     clipboard: {text: '', writes: 0, rejected: 0, activation: false}, order: [], holdOlder: false,
     anchorText: Array.from({length:350},(_,i)=>`Retained contribution word${i} carries the same visible paragraph text.`).join(' '),
     release: () => { const held = wire.held; wire.held = null; wire.heldKey = null; wire.heldCursor = null; held?.(); },
@@ -183,16 +183,6 @@ function transport({capSize}) {
       const value = args.scaffold ? JSON.parse(args.scaffold) : null;
       return {record, transforms: [], complete: !!value, entries: value ? [note('projection:0', value.text)] : []};
     }
-    if (cmd === 'history_export_start') {
-      const selected = ref(args.cursor.startsWith('raw-bad:'), args.binding.slice(-1));
-      if (args.cursor !== selected.cursor) throw new Error('export cursor belongs to another binding');
-      if (args.start !== selected.start || args.end !== selected.end) throw new Error('export range differs from selected original');
-      wire.jobs[args.transfer] = {binding: args.binding, start: args.start, end: args.end, cancelled: false, saved: false};
-      return {moved: args.end - args.start, total: args.end - args.start, ready: true, cancelled: false, error: null};
-    }
-    if (cmd === 'file_handoff_save') { const job = wire.jobs[args.id]; if (!job || job.cancelled) throw new Error('missing job'); job.saved = true; return true; }
-    if (cmd === 'file_handoff_cancel') {if (wire.jobs[args.id]) wire.jobs[args.id].cancelled = true;return null;}
-    if (cmd === 'file_handoff_state') {const job = wire.jobs[args.id];return {moved: job.end - job.start, total: job.end - job.start, ready: true, cancelled: job.cancelled, error: null};}
     wire.unknown.push(cmd); throw new Error(`unknown fixture API: ${cmd}`);
   };
   window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, currentWebview: {label: 'main', windowLabel: 'main'}}, transformCallback: () => 0, unregisterCallback: () => {}, convertFileSrc: path => path, invoke};
@@ -255,7 +245,18 @@ try {
   await page.locator('[data-history-find-context]').getByRole('button', {name: words.history_copy, exact: true}).click();
   await page.getByText(words.history_copy_large, {exact: true}).waitFor();
   assert.equal(await page.evaluate(() => window.__historyWire.clipboard.text), 'A row 50 needleOld');
-  passed('giant context stays bounded and full-part copy refuses truncation');
+  assert.doesNotMatch(words.history_copy_large, /导出|export/i);
+  // A record-backed result used to offer the underlying JSONL, even on mobile.
+  await page.locator('[data-history-find-hit]').first().click({button: 'right'});
+  const copyItem = page.getByRole('menuitem', {name: words.history_copy, exact: true});
+  await copyItem.waitFor();
+  assert.equal(await page.getByRole('menuitem').count(), 1);
+  const rejectedBefore = await page.evaluate(() => window.__historyWire.clipboard.rejected);
+  await copyItem.click();
+  await page.waitForFunction(n => window.__historyWire.clipboard.rejected > n, rejectedBefore);
+  await page.getByText(words.history_copy_large, {exact: true}).waitFor();
+  assert.equal(await page.evaluate(() => window.__historyWire.clipboard.text), 'A row 50 needleOld');
+  passed('giant context stays bounded and both copy actions refuse truncation without offering export');
 
   await page.locator('[data-chat-bottom]').click();
   await page.locator('[data-history-key]').filter({hasText:'A row 1299'}).waitFor();
@@ -276,11 +277,10 @@ try {
     await records.last().scrollIntoViewIfNeeded();
     return records.getByRole('status').filter({hasText:words.history_record_unsupported}).isVisible();
   }, 'the next record stays reachable after the long message height settles');
-  assert.equal(await records.getByRole('button', {name: words.region_retry, exact: true}).count(), 0);
-  await records.getByRole('button',{name:words.history_export,exact:true}).click();
-  await until(()=>page.evaluate(()=>Object.values(window.__historyWire.jobs).some(job=>job.saved&&job.start===1_281_000_000)),'export preserves the selected malformed record');
+  assert.equal(await records.getByRole('status').filter({hasText:words.history_record_unsupported}).getByRole('button').count(), 0);
+  assert.equal(await page.evaluate(() => window.__historyWire.calls.some(({cmd}) => cmd === 'history_export_start')), false);
   assert.equal(await page.locator('[data-history-records], [data-history-record-content] details').count(), 0);
-  passed('long records render public content and export an unreadable format without a retry loop');
+  passed('long records render public content and unreadable records offer no export or retry');
 
   await field.fill('needleOld');
   await submit();await page.locator('[data-history-find-hit]').first().waitFor();
@@ -367,10 +367,9 @@ try {
   await page.evaluate(()=>{window.__historyWire.previewOffline=false;});
   await preview.getByRole('button',{name:words.region_retry,exact:true}).click();
   await preview.getByRole('status').filter({hasText:words.history_record_preview_limit}).waitFor();
-  assert.equal(await preview.getByRole('button',{name:words.region_retry,exact:true}).count(),0);
-  await preview.getByRole('button',{name:words.history_export,exact:true}).click();
-  await until(()=>page.evaluate(()=>Object.values(window.__historyWire.jobs).some(job=>job.binding==='bind-preview-A'&&job.saved)),'an oversized preview exports the original after transport recovery');
-  passed('read failures retry, preview limits export, and neither exposes vendor JSON');
+  assert.equal(await preview.getByRole('button').count(),0);
+  assert.equal(await page.evaluate(() => window.__historyWire.calls.some(({cmd}) => cmd === 'history_export_start')), false);
+  passed('read failures retry and preview limits expose neither an export action nor vendor JSON');
   assert.deepEqual(errors, []);
   if (startupOnly) return;
   }
@@ -501,7 +500,7 @@ try {
   if (page) await page.screenshot({path: join(evidence, 'failure.png')}).catch(() => {});
   throw error;
 } finally {
-  const stats = page ? await page.evaluate(() => ({calls: window.__historyWire?.calls, unknown: window.__historyWire?.unknown, leases: window.__historyWire?.leases, jobs: window.__historyWire?.jobs, clipboard: window.__historyWire?.clipboard, order:window.__historyWire?.order.slice(-32),heldKey:window.__historyWire?.heldKey,heldCursor:window.__historyWire?.heldCursor,trace: window.__historyWire?.trace})).catch(() => null) : null;
+  const stats = page ? await page.evaluate(() => ({calls: window.__historyWire?.calls, unknown: window.__historyWire?.unknown, leases: window.__historyWire?.leases, clipboard: window.__historyWire?.clipboard, order:window.__historyWire?.order.slice(-32),heldKey:window.__historyWire?.heldKey,heldCursor:window.__historyWire?.heldCursor,trace: window.__historyWire?.trace})).catch(() => null) : null;
   const cleanup = await Promise.allSettled([browser?.close(), server?.close()]);rmSync(fixture, {recursive: true, force: true});
   const after = fingerprint();writeFileSync(join(evidence, 'source-after.json'), JSON.stringify(after, null, 2));
   writeFileSync(join(evidence, 'report.json'), JSON.stringify({results, errors, stats, cleanup: cleanup.map(row => row.status), stable: JSON.stringify(before) === JSON.stringify(after), fixtureRemoved: !readdirSync(gui).includes(fixture.split('/').at(-1)), scope: 'production UI/worker; API and clipboard sink only; not actual WK/OS Save or device touch',selection:{rangeOnly,rangeCapOnly,startupOnly}}, null, 2));

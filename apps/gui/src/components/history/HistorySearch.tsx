@@ -6,7 +6,6 @@ import { historyApi } from '@/lib/history-api';
 import { historyFind, type HistoryFindState } from '@/lib/history-find';
 import { findQuery, type FindHit } from '@/lib/history-find-model';
 import type { HistoryActionAnswer } from '@/lib/history-find-action';
-import type { HistoryExportControl } from '@/hooks/use-history-export';
 import { imeKey } from '@/lib/ime';
 import { Button } from '@/components/ui/button';
 import { SideFind } from '@/components/SideFind';
@@ -15,13 +14,12 @@ import { AppContextMenu } from '@/components/ui/context-menu';
 
 /** A source/query owns one worker and its read leases. Results are one
  * bounded batch; closing, changing query or changing source retires them. */
-export function HistorySearch({ id, binding, open, stop, exporter, onClose, onJump }: {
-  exporter: HistoryExportControl; id: string; binding: string; open: boolean; stop: { current: (() => void) | null }; onClose: () => void; onJump: (hit: FindHit) => void;
+export function HistorySearch({ id, binding, open, stop, onClose, onJump }: {
+  id: string; binding: string; open: boolean; stop: { current: (() => void) | null }; onClose: () => void; onJump: (hit: FindHit) => void;
 }) {
   const language = speaking();
   const root = useRef<HTMLDivElement>(null);
   const current = useRef<ReturnType<typeof historyFind> | null>(null);
-  const exporting = useRef<ReturnType<HistoryExportControl['run']>>(null);
   const [query, setQuery] = useState('');
   const [matchCase, setMatchCase] = useState(false);
   const [state, setState] = useState<HistoryFindState | null>(null);
@@ -32,8 +30,6 @@ export function HistorySearch({ id, binding, open, stop, exporter, onClose, onJu
   const retire = () => {
     const owner = current.current; current.current = null; copying.current = null;
     if (owner) void owner.dispose().then(result => { if (result.failures) console.warn('History search cleanup failed', result); });
-    const transfer = exporting.current; exporting.current = null;
-    transfer?.cancel();
   };
   useLayoutEffect(() => {
     if (!open) return;
@@ -47,7 +43,7 @@ export function HistorySearch({ id, binding, open, stop, exporter, onClose, onJu
       if (before?.isConnected) before.focus({ preventScroll: true });
     };
   }, [id, binding, open, language]);
-  const clear = () => { retire(); exporter.clearNotice(); setState(null); setExcerpt(null); setNotice(null); copying.current = null; setCopyBusy(false); };
+  const clear = () => { retire(); setState(null); setExcerpt(null); setNotice(null); copying.current = null; setCopyBusy(false); };
   const begin = () => {
     clear();
     try {
@@ -59,15 +55,14 @@ export function HistorySearch({ id, binding, open, stop, exporter, onClose, onJu
       void owner.start();
     } catch (error) { console.warn('History query rejected', String(error).slice(0, 512)); setNotice(gui.history_find_invalid); }
   };
-  const failure = (error: unknown, action: 'read' | 'copy' | 'export' = 'read') => {
+  const failure = (error: unknown, action: 'read' | 'copy' = 'read') => {
     const code = error instanceof Error ? error.message : '';
-    setNotice(code === 'too_large' ? gui.history_copy_large : code === 'incomplete' ? gui.history_copy_incomplete : action === 'copy' ? gui.history_copy_failed : action === 'export' ? gui.history_export_failed : gui.history_action_failed);
+    setNotice(code === 'too_large' ? gui.history_copy_large : code === 'incomplete' ? gui.history_copy_incomplete : action === 'copy' ? gui.history_copy_failed : gui.history_action_failed);
     console.warn('History action failed', String(error).slice(0, 512));
   };
   const inspect = async (hit: FindHit) => {
     const owner = current.current;
     if (!owner) return;
-    exporter.clearNotice();
     setNotice(null);
     if (!hit.record) { onJump(hit); return; }
     try {
@@ -78,7 +73,6 @@ export function HistorySearch({ id, binding, open, stop, exporter, onClose, onJu
   const copy = async (hit: FindHit) => {
     const owner = current.current;
     if (!owner || copying.current) return;
-    exporter.clearNotice();
     copying.current = owner; setCopyBusy(true); setNotice(null);
     const body = owner.inspect(hit, 'copy').then(answer => { if (!answer.complete) throw new Error('incomplete'); return answer.text; });
     try {
@@ -97,15 +91,10 @@ export function HistorySearch({ id, binding, open, stop, exporter, onClose, onJu
     }
     finally { if (copying.current === owner) { copying.current = null; setCopyBusy(false); } }
   };
-  const exportRecord = (hit: FindHit) => {
-    if (!hit.record) return;
-    const operation = exporter.run(hit.record);
-    if (operation) exporting.current = operation;
-  };
   const hits = state?.hits ?? [];
   const rows = useVirtualRows(hits, hit => `${hit.entry}:${hit.part}:${hit.from}`, 44);
   if (!open) return null;
-  const busy = state?.busy || exporter.busy || copyBusy;
+  const busy = state?.busy || copyBusy;
   return <div ref={root} data-history-search className="flex max-h-[50%] min-h-0 flex-none flex-col gap-in px-row py-in" onKeyDownCapture={event => {
     if ((event.key === 'Enter' || event.key === 'Escape') && imeKey(event)) event.stopPropagation();
   }} onKeyDown={event => {
@@ -127,10 +116,7 @@ export function HistorySearch({ id, binding, open, stop, exporter, onClose, onJu
       {state?.reset && <p role="status">{gui.history_find_changed}</p>}
       {state && !state.busy && !state.hits.length && state.done && <p role="status">{gui.search_none}</p>}
       <VirtualRows items={hits} rows={rows}>{(hit, index) => <AppContextMenu aria-label={`${gui.history_copy} · ${index+1}`} disabled={!!busy}
-        items={[
-          {label:gui.history_copy,onSelect:()=>void copy(hit)},
-          ...(hit.record?[{label:<span>{gui.history_export}{!exporter.available&&<span className="block text-caption text-muted-foreground">{gui.history_export_unavailable}</span>}</span>,disabled:!exporter.available,onSelect:()=>void exportRecord(hit)}]:[]),
-        ]}>
+        items={[{label:gui.history_copy,onSelect:()=>void copy(hit)}]}>
         <button type="button" data-khor-native="result-row" data-history-find-hit disabled={!!busy}
           className="mb-in min-h-touch w-full whitespace-pre-wrap break-all rounded-sm border-0 bg-transparent px-in py-in text-left text-body text-foreground hover:bg-fill focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-40" onClick={() => void inspect(hit)}>
           <span className="min-w-0"><span className="tabular-nums text-muted-foreground">{index + 1} · </span>{hit.snippet}</span>
@@ -138,7 +124,7 @@ export function HistorySearch({ id, binding, open, stop, exporter, onClose, onJu
       </AppContextMenu>}</VirtualRows>
       {state && !state.done && !state.error && !state.reset && <Button size="sm" disabled={!!busy} onClick={() => { setExcerpt(null); setNotice(null); current.current?.next(); }}>{gui.history_find_more}</Button>}
       {!!state?.unsearchedRanges && <p role="status" className="text-muted-foreground">{gui.history_find_partial}</p>}
-      {(notice || exporter.notice) && <p role="status">{exporter.notice ?? notice}</p>}
+      {notice && <p role="status">{notice}</p>}
       {excerpt && <section data-history-find-context className="space-y-in">
         <p className="text-muted-foreground">{gui.history_match_excerpt}</p>
         <pre data-selectable className="whitespace-pre-wrap break-all">{excerpt.answer.text.slice(0, excerpt.hit.from - excerpt.answer.from)}<mark className="bg-brand-wash text-brand-ink">{excerpt.answer.text.slice(excerpt.hit.from - excerpt.answer.from, excerpt.hit.to - excerpt.answer.from)}</mark>{excerpt.answer.text.slice(excerpt.hit.to - excerpt.answer.from)}</pre>

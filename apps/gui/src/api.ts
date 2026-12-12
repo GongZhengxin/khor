@@ -1641,8 +1641,6 @@ export const fetchHistoryPage = (id: string, binding: string, requestKey: string
 export const fetchHistoryProjection = (id: string, binding: string, requestKey: string, cursor: string,
   start: number, end: number, scaffold: string | null = null) =>
   call<HistoryProjection>("history_projection", { id, binding, requestKey, cursor, start, end, scaffold });
-export const startHistoryExport = (transfer: string, id: string, binding: string, cursor: string, start: number, end: number) =>
-  call<FileHandoff>("history_export_start", { transfer, id, binding, cursor, start, end });
 
 /** One machine's directory — order, cap and the answered-about path
     all come from the node; `""` asks for that machine's home. */

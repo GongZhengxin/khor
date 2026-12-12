@@ -35,7 +35,7 @@ export async function exportReadableHistory(source:Source,writer:Writer,title:st
   const records=new Set<string>();
   let previousText:{who:string;messageId?:string}|null=null;
   const itemText=async(item:HistoryItem,starts:boolean)=>{
-   const body=historyText(item);if(!body.complete)throw new Error('部分内容无法完整读取，请单独导出原始记录');
+   const body=historyText(item);if(!body.complete)throw new Error('部分内容无法完整读取');
    const messageId='messageId' in item?item.messageId:undefined;
    const continued='text' in item&&!starts&&previousText?.who===item.who
     &&(previousText.messageId===undefined||messageId===undefined||previousText.messageId===messageId);
@@ -46,7 +46,7 @@ export async function exportReadableHistory(source:Source,writer:Writer,title:st
    const page=forward(await read(saved.cursor),saved.crossing).page;
    if((page.entries[0]?.key??null)!==saved.first||(page.entries.at(-1)?.key??null)!==saved.last)throw new Error('历史来源已变化，请重试');
    const items=paintHistory(page.entries,page.references);
-   if(page.references.length&&items.some(item=>!item.historyRecords.some(source=>source.record)))throw new Error('无法确认原记录的顺序，请单独导出原始记录');
+   if(page.references.length&&items.some(item=>!item.historyRecords.some(source=>source.record)))throw new Error('无法确认原记录的顺序');
    const ordered=[...items.map(item=>({at:item.historyRecords.find(source=>source.record)?.record?.start??Infinity,item,reference:null})),
     ...page.references.map(reference=>({at:reference.start,item:null,reference}))].sort((a,b)=>a.at-b.at);
    let lastEntry=-1;
@@ -67,10 +67,10 @@ export async function exportReadableHistory(source:Source,writer:Writer,title:st
     while(!result.done){
      const part=result.value;await write(`\n\n## ${label(part.who)}\n\n`);let buffer='';
      for await(const text of part.text){check();buffer+=text;if(buffer.length>=16384){await write(buffer);buffer='';}}
-     await write(buffer+'\n\n');if(!part.complete)throw new Error('部分内容无法完整读取，请单独导出原始记录');
+     await write(buffer+'\n\n');if(!part.complete)throw new Error('部分内容无法完整读取');
      result=await stream.next();
     }
-    if(!result.value)throw new Error('部分内容无法完整读取，请单独导出原始记录');
+    if(!result.value)throw new Error('部分内容无法完整读取');
    }
    if(barrier(lastEntry+1,page.entries.length))previousText=null;
    await new Promise(resolve=>setTimeout(resolve,0));check();
