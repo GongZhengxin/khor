@@ -114,6 +114,7 @@
 //! this machine's list would grow eight rows that are all second copies
 //! of rows already on it.
 
+use std::borrow::Cow;
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -157,26 +158,42 @@ const CANDIDATES: [&str; 4] = [
 /// eat.
 const CALL_DEADLINE: Duration = Duration::from_millis(1000);
 
-/// One line of the format below. Session fields repeat per pane; that is
-/// tmux's shape, and it is cheaper than a second call to join against.
+/// One record per pane. Session fields repeat; that is tmux's shape, and
+/// it is cheaper than a second call to join against.
 ///
-/// **Separated by the unit separator (`\x1f`), not `|`.** The line
-/// carries two fields a person chooses freely — a session name and a
-/// directory — and with `|` between them each one's `|` was the
-/// other's problem: the name went last so its pipes could take the
-/// rest of the line, and the path in front of it could then spill a
-/// piece of itself into the name. A byte neither of them can hold
-/// makes the order a matter of taste rather than a trade, and the
-/// parser a plain split. (`SEP` is what tmux prints for it: format
-/// strings pass ordinary bytes through untouched.)
+/// tmux 3.4 prints a unit separator as the four literal bytes `\037`;
+/// older versions print the byte itself. Replacing those four bytes in
+/// the output would also change real paths containing that text.
+/// Instead, tabs separate fields and `q` quotes their literal backslashes
+/// and shell punctuation. One substitution prefixes data tabs and
+/// newlines with a backslash, so neither can end a field or record.
+/// A single substitution is needed for tmux 3.0a, which does not compose
+/// repeated substitutions in the same modifier list.
 ///
 /// The start command is still asked for as a `1`/`0` rather than as
 /// text: it is a whole command line, and only its emptiness is being
 /// asked about.
+const PANE_PREFIX: &str = "khor-pane-v2\t";
+// Retained for older saved discovery fixtures, not emitted by FORMAT.
 const SEP: char = '\x1f';
-const FORMAT: &str = "#{session_id}\x1f#{session_created}\x1f#{session_activity}\
-\x1f#{pane_pid}\x1f#{?pane_start_command,1,0}\x1f#{pane_current_command}\
-\x1f#{pane_current_path}\x1f#{pane_id}\x1f#{session_name}\x1f#{pane_active}\x1f#{window_active}\x1f#{pane_title}";
+const FORMAT: &str = concat!(
+    "khor-pane-v2\t#{session_id}\t#{session_created}\t#{session_activity}",
+    "\t#{pane_pid}\t#{?pane_start_command,1,0}",
+    "\t#{s/([\t\n])/",
+    r"\\\1",
+    "/;q:pane_current_command}",
+    "\t#{s/([\t\n])/",
+    r"\\\1",
+    "/;q:pane_current_path}",
+    "\t#{pane_id}",
+    "\t#{s/([\t\n])/",
+    r"\\\1",
+    "/;q:session_name}",
+    "\t#{pane_active}\t#{window_active}",
+    "\t#{s/([\t\n])/",
+    r"\\\1",
+    "/;q:pane_title}",
+);
 
 /// What one look at a multiplexer found.
 #[derive(Debug, Default, Clone)]
@@ -911,7 +928,7 @@ impl Tmux {
         let mut order: Vec<String> = Vec::new();
         let mut sessions: std::collections::BTreeMap<String, Gathering> =
             std::collections::BTreeMap::new();
-        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        for line in pane_rows(&text).filter(|l| !l.trim().is_empty()) {
             let Some(pane) = Pane::parse(line) else {
                 // A line in a shape this version does not understand.
                 // Counted against the session it names — except that its
@@ -1157,18 +1174,136 @@ struct Pane {
     title: Option<String>,
 }
 
+/// Find a separator that was not quoted by either `q` or our substitution.
+/// Only ASCII separators become string boundaries, even in Unicode paths.
+fn unquoted_separator(text: &str, separator: u8) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            byte if byte == separator => return Some(i),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+fn pane_rows(mut text: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        if text.is_empty() {
+            return None;
+        }
+        let quoted = text.starts_with(PANE_PREFIX);
+        let end = if quoted {
+            unquoted_separator(text, b'\n')
+        } else {
+            text.find('\n')
+        };
+        let row = match end {
+            Some(i) => {
+                let row = &text[..i];
+                text = &text[i + 1..];
+                if quoted {
+                    row
+                } else {
+                    row.strip_suffix('\r').unwrap_or(row)
+                }
+            }
+            None => std::mem::take(&mut text),
+        };
+        Some(row)
+    })
+}
+
+fn quoted_fields(mut text: &str) -> impl Iterator<Item = &str> {
+    let mut finished = false;
+    std::iter::from_fn(move || {
+        if finished {
+            return None;
+        }
+        Some(match unquoted_separator(text, b'\t') {
+            Some(i) => {
+                let field = &text[..i];
+                text = &text[i + 1..];
+                field
+            }
+            None => {
+                finished = true;
+                text
+            }
+        })
+    })
+}
+
+/// Undo `q` and tmux's printed C-style/octal control bytes in one pass.
+/// Literal backslashes were doubled before printing: `\\037` is a path
+/// fragment, whereas `\037` is a control byte. Never unescape twice.
+fn unquote_field(text: &str) -> Option<Cow<'_, str>> {
+    if !text.contains('\\') {
+        return Some(Cow::Borrowed(text));
+    }
+    let mut bytes = text.as_bytes().iter();
+    let mut out = Vec::with_capacity(text.len());
+    while let Some(&byte) = bytes.next() {
+        if byte != b'\\' {
+            out.push(byte);
+            continue;
+        }
+        let escaped = *bytes.next()?;
+        out.push(match escaped {
+            b'\t' | b'\n' => escaped,
+            b'a' => 7,
+            b'b' => 8,
+            b'f' => 12,
+            b'n' => b'\n',
+            b'r' => b'\r',
+            b't' => b'\t',
+            b'v' => 11,
+            b'0'..=b'7' => {
+                let rest = bytes.as_slice();
+                if rest.len() >= 2 && rest[..2].iter().all(|&b| matches!(b, b'0'..=b'7')) {
+                    let value = u16::from(escaped - b'0') * 64
+                        + u16::from(*bytes.next()? - b'0') * 8
+                        + u16::from(*bytes.next()? - b'0');
+                    u8::try_from(value).ok()?
+                } else if escaped == b'0' {
+                    0
+                } else {
+                    return None;
+                }
+            }
+            byte if b"|&;<>()$`\\\"'*?[# =%".contains(&byte) => byte,
+            _ => return None,
+        });
+    }
+    String::from_utf8(out).ok().map(Cow::Owned)
+}
+
 impl Pane {
     fn parse(line: &str) -> Option<Pane> {
-        let f: Vec<&str> = line.split(SEP).collect();
+        let f: Vec<Cow<'_, str>> = if let Some(body) = line.strip_prefix(PANE_PREFIX) {
+            let fields = quoted_fields(body)
+                .map(unquote_field)
+                .collect::<Option<Vec<_>>>()?;
+            if fields.len() != 12 {
+                return None;
+            }
+            fields
+        } else {
+            line.split(SEP).map(Cow::Borrowed).collect()
+        };
         let (fields, active, title) = match f.as_slice() {
             [base @ .., pane_active, window_active, title] if base.len() == 9 => (
                 base,
-                *pane_active == "1" && *window_active == "1",
+                pane_active.as_ref() == "1" && window_active.as_ref() == "1",
                 Some(title.to_string()),
             ),
-            [base @ .., pane_active, window_active] if base.len() == 9 => {
-                (base, *pane_active == "1" && *window_active == "1", None)
-            }
+            [base @ .., pane_active, window_active] if base.len() == 9 => (
+                base,
+                pane_active.as_ref() == "1" && window_active.as_ref() == "1",
+                None,
+            ),
             base if base.len() == 9 => (base, false, None), // Older saved discovery fixtures.
             _ => return None,
         };
@@ -1193,7 +1328,7 @@ impl Pane {
             created_secs: created.parse().ok()?,
             activity_secs: activity.parse().ok()?,
             pid: pid.parse().ok()?,
-            started_with_command: *started == "1",
+            started_with_command: started.as_ref() == "1",
             current_command: current.to_string(),
             pane_id: pane_id.to_string(),
             active,
@@ -3033,6 +3168,148 @@ mod tests {
                  outlives a session — {w:?} would have to have been invented"
             );
         }
+    }
+
+    // Frozen stdout from isolated tmux 3.0a and 3.4, including their actual
+    // printed C0 encodings. Literal backslash-octal text remains data.
+    #[test]
+    fn printed_metadata_unquotes_controls_without_reinterpreting_literals() {
+        let expected =
+            "literal\\037 |'\" $[x] #% = back\\slash\tTAB\tTWO\nLINE\rRETURN\u{1f}UNIT\u{1b}ESC Ω";
+        for printed in [
+            "literal\\\\037\\ \\|\\'\\\"\\ \\$\\[x]\\ \\#\\%\\ \\=\\ back\\\\slash\\\tTAB\\\tTWO\\\nLINE\rRETURN\u{1f}UNIT\u{1b}ESC\\ Ω",
+            "literal\\\\037\\ \\|\\'\\\"\\ \\$\\[x]\\ \\#\\%\\ \\=\\ back\\\\slash\\\tTAB\\\tTWO\\\nLINE\\rRETURN\\037UNIT\\033ESC\\ Ω",
+        ] {
+            assert_eq!(unquote_field(printed).as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn printed_metadata_keeps_all_twelve_fields_and_control_paths() {
+        for (printed, path, pid, title) in [
+            (
+                "khor-pane-v2\t$0\t1797047799\t1797047799\t8\t1\tsleep\t/tmp/khor-tmux-protocol-5ph67sca/home/cwd-system-literal\\\\037\\ space\\|Ω\\\tTAB\\\nLINE\rRETURN\t%0\tone\t1\t1\tliteral\\\\\\\\037\\ \\|\\'\\\"\\ \\$\\[x]\\ \\#\\%\\ \\=\\ back\\\\\\\\slash\\\\tTAB\\\\tTWO\\\\nLINE\\\\rRETURN\\\\037UNIT\\\\033ESC\\ Ω\n",
+                "/tmp/khor-tmux-protocol-5ph67sca/home/cwd-system-literal\\037 space|Ω\tTAB\nLINE\rRETURN",
+                8,
+                "literal\\\\037 |'\" $[x] #% = back\\\\slash\\tTAB\\tTWO\\nLINE\\rRETURN\\037UNIT\\033ESC Ω",
+            ),
+            (
+                "khor-pane-v2\t$0\t1797047799\t1797047799\t36\t1\tsleep\t/tmp/khor-tmux-protocol-5ph67sca/home/cwd-private-literal\\\\037\\ space\\|Ω\\\tTAB\\\nLINE\\rRETURN\t%0\tone\t1\t1\tturing\n",
+                "/tmp/khor-tmux-protocol-5ph67sca/home/cwd-private-literal\\037 space|Ω\tTAB\nLINE\rRETURN",
+                36,
+                "turing",
+            ),
+        ] {
+            let rows: Vec<_> = pane_rows(printed).collect();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(
+                Pane::parse(rows[0]),
+                Some(Pane {
+                    session_id: "$0".into(),
+                    session_name: "one".into(),
+                    created_secs: 1797047799,
+                    activity_secs: 1797047799,
+                    pid,
+                    started_with_command: true,
+                    current_command: "sleep".into(),
+                    current_path: path.into(),
+                    pane_id: "%0".into(),
+                    active: true,
+                    title: Some(title.into()),
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn metadata_rows_preserve_quoted_newlines_and_legacy_fixture_shapes() {
+        let framed = "khor-pane-v2\t$0\t1797047799\t1797047799\t8\t1\tsleep\t/tmp/khor-tmux-protocol-5ph67sca/home/cwd-system-literal\\\\037\\ space\\|Ω\\\tTAB\\\nLINE\rRETURN\t%0\tone\t1\t1\tliteral\\\\\\\\037\\ \\|\\'\\\"\\ \\$\\[x]\\ \\#\\%\\ \\=\\ back\\\\\\\\slash\\\\tTAB\\\\tTWO\\\\nLINE\\\\rRETURN\\\\037UNIT\\\\033ESC\\ Ω\n";
+        let nine = "$9\x1f1\x1f2\x1f9\x1f0\x1fzsh\x1f/tmp\x1f%9\x1flegacy\\";
+        let eleven = format!("{nine}\x1f1\x1f1");
+        let twelve = format!("{eleven}\x1flegacy title\\");
+        let text = format!("{nine}\r\n{framed}{eleven}\n{twelve}\r\n{framed}");
+        let rows: Vec<_> = pane_rows(&text).collect();
+        assert_eq!(
+            rows,
+            [
+                nine,
+                framed.strip_suffix('\n').unwrap(),
+                &eleven,
+                &twelve,
+                framed.strip_suffix('\n').unwrap()
+            ]
+        );
+        assert!(rows.iter().all(|r| Pane::parse(r).is_some()));
+        assert_eq!(Pane::parse(nine).unwrap().session_name, "legacy\\");
+        assert!(!Pane::parse(nine).unwrap().active);
+        assert!(Pane::parse(&eleven).unwrap().active);
+        assert_eq!(
+            Pane::parse(&twelve).unwrap().title.as_deref(),
+            Some("legacy title\\")
+        );
+        // A raw CR in tmux 3.0a's final title is data, even before the
+        // record's LF. Legacy CRLF fixtures still follow str::lines.
+        let cr = "khor-pane-v2\t$1\t1\t2\t9\t0\tzsh\t/tmp\t%1\tone\t1\t1\ttitle\r\n";
+        assert_eq!(
+            Pane::parse(pane_rows(cr).next().unwrap())
+                .unwrap()
+                .title
+                .as_deref(),
+            Some("title\r")
+        );
+        assert_eq!(pane_rows("legacy\r").collect::<Vec<_>>(), ["legacy\r"]);
+        assert_eq!(pane_rows("").count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn malformed_metadata_is_rejected_without_losing_the_next_row() {
+        let good = "khor-pane-v2\t$1\t1\t2\t9\t0\tzsh\t/tmp\t%1\tone\t1\t1\ttitle";
+        for bad in [
+            good.rsplit_once('\t').unwrap().0.to_owned(),
+            format!("{good}\textra"),
+            format!("{good}\\z"),
+            format!("{good}\\777"),
+            format!("{good}\\"),
+        ] {
+            assert!(Pane::parse(&bad).is_none(), "{bad:?}");
+        }
+        let fake = fake_tmux("quoted-malformed", &format!("{good}\textra\n{good}\n"));
+        let listing = Tmux::at_binary(&fake).sweep(&Procs::of([(9, proc_named("-zsh", Some(1)))]));
+        assert_eq!(listing.unmapped, 1);
+        assert_eq!(listing.rows.len(), 1);
+        assert_eq!(listing.rows[0].found.sighting.title, "one");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_real_server_keeps_control_bytes_in_its_workspace_path() {
+        if !have_tmux() {
+            return;
+        }
+        let tree = crate::testdir::TempTree::fresh("tmux-quoted-path");
+        let path = tree.join("literal\\037 space|Ω\tTAB\nLINE\rRETURN\x1fUNIT");
+        std::fs::create_dir(&path).unwrap();
+        let s = Server::start("quoted-path");
+        s.tmux(&[
+            "-f",
+            "/dev/null",
+            "new-session",
+            "-d",
+            "-s",
+            "one",
+            "-c",
+            path.to_str().unwrap(),
+            "sleep 300",
+        ])
+        .unwrap();
+        s.until_running("one", "sleep");
+        let listing = s.at().sweep(&Procs::snapshot());
+        assert_eq!(listing.unmapped, 0);
+        assert_eq!(listing.rows.len(), 1);
+        assert_eq!(listing.rows[0].found.sighting.cwd.as_deref(), path.to_str());
+        assert_eq!(listing.rows[0].found.sighting.title, "one");
+        assert_eq!(listing.rows[0].found.sighting.word, State::Busy);
     }
 
     /// A session name may hold the separator, which is the whole reason
