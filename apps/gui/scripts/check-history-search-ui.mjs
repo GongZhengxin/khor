@@ -90,6 +90,11 @@ function transport({capSize}) {
       // pending until explicit Cancel. Page/record claim the actual IO owner.
       lease.claimed = cmd !== 'history_projection';
     }
+    if (cmd === 'history_activity' && args.binding === 'bind-controls-A' && args.query.kind === 'ranges') {
+      delete wire.leases[args.requestKey];
+      wire.controlChecked = true;
+      return {read:{state:'ready',calls:[],records:[],handled:args.query.positions,more:false},tools:[],records:[],snapshot:args.cursor};
+    }
     if(cmd==='history_activity'){delete wire.leases[args.requestKey];return {read:{state:'unsupported',calls:[],records:[],handled:[],more:false},tools:[],records:[],snapshot:args.cursor};}
     if (cmd === 'history_turns') {
       delete wire.leases[args.requestKey];
@@ -133,7 +138,7 @@ function transport({capSize}) {
         }
         delete wire.leases[args.requestKey];return selected;
       }
-      if(args.binding==='bind-preview-A'){
+      if (args.binding === 'bind-controls-A' || args.binding === 'bind-preview-A') {
         delete wire.leases[args.requestKey];
         return {entries:[],references:args.newer?[]:[ref(true)],older:null,newer:'preview-end',has_more:false,reset:false,encoded_bytes:512};
       }
@@ -332,6 +337,18 @@ try {
   assert.deepEqual(await page.evaluate(() => window.__historyWire.unknown), []);
   assert.deepEqual(errors, []);
   passed('existing visibility and unmount retire worker and source leases');
+  await page.evaluate(() => {
+    window.__probe.change('bind-controls-A');
+    window.__probe.show(true);
+    window.__probe.hide(false);
+    window.__historyWire.hidden(false);
+  });
+  await until(() => page.evaluate(() =>
+    window.__historyWire.controlChecked && !!document.querySelector('[data-chat-column]')
+      && !document.querySelector('[data-history-record-content]')), 'startup controls leave no preview row');
+  assert.equal(await page.evaluate(() => window.__historyWire.calls.some(({cmd,args}) =>
+    args.binding === 'bind-controls-A' && ['history_record','history_projection'].includes(cmd))), false);
+  passed('verified startup controls bypass the raw message preview');
   await page.evaluate(()=>{window.__historyWire.previewOffline=true;window.__probe.change('bind-preview-A');window.__probe.show(true);window.__probe.hide(false);window.__historyWire.hidden(false);});
   const preview=page.locator('[data-history-record-content]');
   await preview.getByRole('status').filter({hasText:words.history_read_failed}).waitFor();

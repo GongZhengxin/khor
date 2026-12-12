@@ -105,6 +105,8 @@ async fn session_context_survives_a_prompt_while_interactions_remain_answerable(
     )
     .await
     .unwrap();
+    assert_eq!(h.facts().protocol["authMethods"][0]["id"], "login");
+    assert!(!h.facts().needs_login, "a login option is not a refusal");
     assert!(h
         .settings()
         .model

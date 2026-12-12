@@ -980,6 +980,20 @@ fn spoken_in(window: &crate::adaptor::transcript_window::TranscriptWindow) -> Op
     khor_core::says_something(&preview).then_some(preview)
 }
 
+/// Live configuration has its own surfaces and does not emit a chat item.
+pub(super) fn is_control_update(notification: &serde_json::Value) -> bool {
+    matches!(
+        notification["update"]["sessionUpdate"].as_str(),
+        Some(
+            "available_commands_update"
+                | "current_mode_update"
+                | "config_option_update"
+                | "session_info_update"
+                | "usage_update"
+        )
+    )
+}
+
 pub(crate) fn parse_record(text: &str) -> Vec<super::ContentEvent> {
     use super::ContentEvent;
     let Ok(mut record) = serde_json::from_str::<serde_json::Value>(text) else {

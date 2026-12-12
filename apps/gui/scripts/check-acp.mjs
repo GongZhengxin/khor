@@ -40,7 +40,7 @@ import {routeCanonicalChat} from './fixtures/canonical-chat-routes.mjs';
 //      dividing the wrong way holds the right two numbers and prints
 //      313%, which is a bug no assertion on the numbers can see.
 //   7. session metadata never becomes a duplicated heading in the transcript.
-//   8. handshake facts reach the face: login explains an empty composer,
+//   8. an open session with login options accepts its first message,
 //      while NoLoad does not deny independently captured canonical content.
 //   9. a `plan` reaches the screen in order, and a finished step reads
 //      differently from the one being worked. **claude sends no plan
@@ -263,7 +263,7 @@ const probe = () => {
   // The positive control for claim 0: something this fixture certainly
   // paints, found by a different selector than the one under test.
   const paragraphs = document.querySelectorAll("[data-chat-column] p").length;
-  const factsLine = document.querySelector("[data-chat-facts]");
+  const transcript = document.querySelector("[data-chat-column]");
   const planEls = [...document.querySelectorAll("[data-plan-entry]")];
   const planRows = planEls.map((el) => {
     const title=el.querySelector('[data-slot="trace-title"]');
@@ -279,7 +279,7 @@ const probe = () => {
   const hasInput = !!document.querySelector("[data-chat-input]");
   return {
     lines, failedToken, paragraphs,
-    facts: factsLine ? (factsLine.textContent ?? "").trim() : null,
+    transcript: transcript?.innerText.trim() ?? null,
     plan: planRows, pendingFiles, hasInput,
     mode: modeEl ? (modeEl.textContent ?? "").trim() : null,
     title: title ? (title.textContent ?? "").trim() : null,
@@ -508,9 +508,11 @@ try {
       assert.equal(uploads.length,0);
     }
     if (send) {
-      await page.locator("[data-chat-input]").fill("看看这个");
-      await page.locator("[data-chat-send]").click();
-      await wait(500);
+      await page.locator("[data-chat-input]:not([inert], [inert] *)").fill("看看这个");
+      await Promise.all([
+        page.waitForResponse("**/chat_say"),
+        page.locator("[data-chat-send]:not([inert], [inert] *)").click(),
+      ]);
     }
     await ctx.close();
     return { ...out, errs, scheme, motion, sent, uploads };
@@ -518,35 +520,23 @@ try {
 
   const WANT = ["completed", "failed", "in_progress"];
 
-  // ── batch 3: the handshake's facts reach the face ────────────────
-  //
-  // A separate fixture rather than more frames on the one above,
-  // because the claim is about an **empty** conversation: the line only
-  // exists while there is nothing to explain it away, and adding it to
-  // a painted conversation would assert the opposite of the rule.
-  for (const [label, agentFrame, want] of [
-    ["NoLoad canonical source", { kind: "agent", name: "reg", replays: false, images: false, embeds: false, lists: false, needs_login: false }, null],
-    ["needs a login", { kind: "agent", name: "reg", replays: true, images: false, embeds: false, lists: false, needs_login: true }, words.chat_needs_login],
-    ["ordinary agent", { kind: "agent", name: "reg", replays: true, images: false, embeds: false, lists: false, needs_login: false }, null],
+  // A live host has already opened its session. Older hosts set needs_login
+  // whenever a login method exists, including when the session is usable.
+  for (const [label, legacy, replays] of [
+    ["NoLoad canonical source", false, false],
+    ["older host with login options", true, true],
+    ["ordinary agent", false, true],
   ]) {
-    const m = await look({ scheme: "dark", motion: "no-preference", frames: [agentFrame, ...(agentFrame.replays ? [] : [{kind: "note", update: {update: {sessionUpdate: "agent_message_chunk", content: {type: "text", text: "Captured NoLoad history"}}}}])] });
-    if (m.errs.length) fail(`facts/${label}: the page threw — ${m.errs[0]}`);
-    if (!agentFrame.replays && !m.text.includes("Captured NoLoad history")) fail("NoLoad: the canonical body is missing");
-    // Empty ordinary/login fixtures still require the real column. The
-    // NoLoad fixture additionally requires its positive canonical body.
-    if (!m.column) {
-      fail(`facts/${label}: probe dead — the conversation face never painted`);
-      continue;
-    }
-    if (want === null) {
-      if (m.facts !== null) {
-        fail(`facts/${label}: an agent with nothing to explain drew ${JSON.stringify(m.facts)}`);
-      }
-    } else if (!m.facts || !m.facts.includes(want)) {
-      fail(`facts/${label}: wanted a line containing ${want}, got ${JSON.stringify(m.facts)}`);
-    } else {
-      console.log(`facts · ${label}: ${m.facts}`);
-    }
+    const frames = [{ kind: "agent", name: "reg", replays, images: false, embeds: false, lists: false, needs_login: legacy }];
+    if (legacy) frames.push({kind:"capabilities", capabilities:{authMethods:[{type:"agent",id:"login",name:"Sign in"}]}});
+    if (!replays) frames.push({kind:"note",update:{update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:"Captured NoLoad history"}}}});
+    const m = await look({ scheme: "dark", motion: "no-preference", frames, send: legacy });
+    assert.deepEqual(m.errs, [], label);
+    assert(m.column && m.input, label);
+    if (!replays) assert(m.text.includes("Captured NoLoad history"), label);
+    else assert.equal(m.transcript, "", label);
+    assert(!m.text.includes(words.chat_needs_login) && !m.text.includes(words.chat_empty), label);
+    if (legacy) assert.deepEqual(m.sent.map(body => body?.text), ["看看这个"], "send the first message exactly once");
   }
 
   // ── the mode marker ──────────────────────────────────────────────

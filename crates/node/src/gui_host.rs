@@ -414,9 +414,8 @@ pub enum GuiNote {
         embeds: bool,
         /// The agent can enumerate its own sessions.
         lists: bool,
-        /// The agent advertises ways to log in, so「nothing opened」has
-        /// a likely cause that a face can name **before** the first
-        /// turn instead of after it.
+        /// Preserved for wire compatibility. Older hosts populated this
+        /// from authMethods, which cannot establish authentication state.
         needs_login: bool,
     },
     /// An op that did not take effect, told to **the face that sent it

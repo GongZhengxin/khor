@@ -53,8 +53,8 @@ export function HistoryRecordContent({id,binding,reference,exporter,onOpenFile,m
   let release: (()=>void)|null=null;let settled:AcpItem[]=[];
   void (async()=>{const leave=await admitHistoryRecord(stop.signal);try{
     let meta;try{meta=await source.activity(reference.cursor,{kind:'ranges',positions:[toolPosition(reference)]},stop.signal);}catch{if(stop.signal.aborted)return;}
-    const onlyTools=meta?.read.state==='ready'&&!meta.read.more&&meta.read.handled.some(p=>p.start<=reference.start&&p.end>=reference.end);
-    let value:HistoryItem[]=onlyTools?meta!.tools.map(tool=>{const p=tool.summary.selected,record={...p,cursor:tool.selected_cursor,missing_start:false,missing_end:false};return {...summaryTool(tool),historyKey:`${p.start}:${p.item}:tool`,historyEntries:[`${p.start}:${p.item}`],historyRecords:[{entry:`${p.start}:${p.item}`,record}],sourceRecords:[record]}}):await presentHistoryRecord(source,reference,stop.signal,undefined,emptyRecords.remember,true);
+    const handled=meta?.read.state==='ready'&&!meta.read.more&&meta.read.handled.some(p=>p.start<=reference.start&&p.end>=reference.end);
+    let value:HistoryItem[]=handled?meta!.tools.map(tool=>{const p=tool.summary.selected,record={...p,cursor:tool.selected_cursor,missing_start:false,missing_end:false};return {...summaryTool(tool),historyKey:`${p.start}:${p.item}:tool`,historyEntries:[`${p.start}:${p.item}`],historyRecords:[{entry:`${p.start}:${p.item}`,record}],sourceRecords:[record]}}):await presentHistoryRecord(source,reference,stop.signal,undefined,emptyRecords.remember,true);
     const positions=value.flatMap(item=>item.who==='tool'?(item.sourceRecords??[]).map(toolPosition):[]);
     if(positions.length){try{const indexed=await source.activity(reference.cursor,{kind:'locate',positions:positions.slice(0,128)},stop.signal);if(indexed?.read.state==='ready')value=value.map(item=>{if(item.who!=='tool')return item;const descriptor=indexed.tools.find(tool=>tool.summary.id===item.id);return descriptor?{...item,sourceTool:descriptor,title:descriptor.summary.title,kind:descriptor.summary.kind,status:descriptor.summary.status}:item;});}catch{if(stop.signal.aborted)return;}}
 

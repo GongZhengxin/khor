@@ -5,7 +5,7 @@ use crate::{
         claude::Utterance,
         transcript_page::{Cursor, Position},
     },
-    session_content::ContentEvent,
+    session_content::{ContentEvent, journal},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -626,7 +626,7 @@ impl Context {
 }
 
 pub(super) fn record(db: &Connection, start: u64, end: u64, events: &[ContentEvent]) -> Result<()> {
-    let only = !events.is_empty()
+    let tools_only = !events.is_empty()
         && events.iter().all(|event| match event {
             ContentEvent::Native(Utterance::Tool(_) | Utterance::ToolDone(_)) => true,
             ContentEvent::Update { update, .. } => matches!(
@@ -635,10 +635,20 @@ pub(super) fn record(db: &Connection, start: u64, end: u64, events: &[ContentEve
             ),
             _ => false,
         });
-    if only {
+    // A validated, complete control notification has no transcript body.
+    // Mark its physical range handled with zero tools so large command and
+    // config inventories never enter the bounded message preview decoder.
+    // Unknown, mixed and malformed records still go through the normal reader.
+    let control_only = end - start > crate::adaptor::transcript_window::INLINE_RECORD_BYTES as u64
+        && match events {
+            [ContentEvent::Update { update, .. }] => journal::is_control_update(update),
+            [ContentEvent::LiveOnlyNotice] => true,
+            _ => false,
+        };
+    if tools_only || control_only {
         db.execute(
-            "INSERT INTO activity_sources VALUES(?1,?2,1)",
-            params![start, end],
+            "INSERT INTO activity_sources VALUES(?1,?2,?3)",
+            params![start, end, tools_only],
         )?;
     }
     Ok(())
@@ -757,8 +767,10 @@ fn select(db: &Connection, query: &ActivityQuery, limit: u64) -> Result<Activity
     match query {
         ActivityQuery::Ranges { positions } => {
             let mut seen = std::collections::HashSet::new();
+            let mut q = db.prepare(
+                "SELECT start,end FROM activity_sources WHERE start<=?1 AND end>=?2 AND end<=?3 AND tools_only IN (0,1) ORDER BY start DESC LIMIT 1",
+            )?;
             for p in positions {
-                let mut q=db.prepare("SELECT start,end FROM activity_sources WHERE start<=?1 AND end>=?2 AND end<=?3 AND tools_only=1 ORDER BY start LIMIT 1")?;
                 if let Some((start, end)) = q
                     .query_row(params![p.start, p.end, limit], |r| {
                         Ok((r.get::<_, u64>(0)?, r.get::<_, u64>(1)?))
@@ -995,6 +1007,49 @@ mod tests {
         assert_eq!(result.state, ActivityState::Ready);
         result
     }
+
+    #[test]
+    fn large_startup_controls_are_handled_without_hiding_message_bodies() {
+        let command = json!({"name":"test","description":"d".repeat(600)});
+        let commands = json!({
+            "sessionUpdate":"available_commands_update","availableCommands":vec![command; 150]
+        });
+        let config = json!({
+            "sessionUpdate":"config_option_update","configOptions":[],
+            "_meta":{"details":vec!["m".repeat(600); 150]}
+        });
+        let message = json!({
+            "sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"t".repeat(80000)}
+        });
+        let unknown = json!({"sessionUpdate":"unknown_update","body":"x".repeat(80000)});
+        let malformed = json!({
+            "sessionUpdate":"available_commands_update","availableCommands":"x".repeat(80000)
+        });
+        for (body, handled) in [
+            (commands, true),
+            (config, true),
+            (message, false),
+            (unknown, false),
+            (malformed, false),
+        ] {
+            // Each file exceeds the inline limit but fits a synchronous index build.
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("history");
+            let position = append(&path, body);
+            assert!(position.end > 64 * 1024 && position.end <= 128 * 1024);
+            let result = read_at(
+                dir.path(),
+                &path,
+                &snapshot(&path),
+                ActivityQuery::Ranges {
+                    positions: vec![position.clone()],
+                },
+            );
+            assert!(result.calls.is_empty());
+            assert_eq!(result.handled, if handled { vec![position] } else { vec![] });
+        }
+    }
+
     #[test]
     fn public_media_has_a_separate_complete_directory_and_snapshot_bound_clears() {
         let dir = tempfile::tempdir().unwrap();

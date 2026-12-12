@@ -789,8 +789,6 @@ export function ChatView({
   const [facts, setFacts] = useState<{
     /** The agent's own name for itself (ACP `agentInfo`). */
     name: string | null;
-    replays: boolean;
-    needsLogin: boolean;
     /** The gate on attaching a picture at all. */
     images: boolean;
     /** The gate on attaching a file's contents. */
@@ -1221,8 +1219,6 @@ export function ChatView({
               if (f.kind === "agent") {
                 setFacts({
                   name: f.name,
-                  replays: f.replays,
-                  needsLogin: f.needs_login,
                   images: f.images,
                   embeds: f.embeds,
                 });
@@ -1666,7 +1662,9 @@ export function ChatView({
     });
   };
   const hasComposerContent=!!text.trim()||files.items.length>0||docs.length>0;
-  const canSend=hasComposerContent&&!still&&!gone&&(!inTurn&&!awaitingConfirmation||runtimeInput)&&files.ready&&facts!==null&&!facts.needsLogin;
+  // The host publishes agent facts after opening. Older hosts set needs_login
+  // for every advertised sign-in method, even on authenticated sessions.
+  const canSend=hasComposerContent&&!still&&!gone&&(!inTurn&&!awaitingConfirmation||runtimeInput)&&files.ready&&facts!==null;
   const say = async () => {
     const line = text.trim();
     const followUp=inTurn||awaitingConfirmation;
@@ -2216,19 +2214,8 @@ export function ChatView({
             onRetry={() => setAttempt((n) => n + 1)}
           />
         )}
-        {facts && items.length === 0 && facts.needsLogin && (
-          <div data-chat-facts className="pb-1 text-caption text-muted-foreground">
-            {gui.chat_needs_login}
-          </div>
-        )}
-        {/* An empty conversation says so, once and quietly (V18) — never
-            a blank page; not while a turn is coming, and not over the
-            line above when that one explains the emptiness better. */}
-        {facts && items.length === 0 && !inTurn && !facts.needsLogin && loaded && (
-          <div data-chat-empty className="pt-group text-center text-callout text-muted-foreground">
-            {gui.chat_empty}
-          </div>
-        )}
+        {/* A fresh session already has a composer. Deferred records can hold
+            real messages even while the inline item list is empty. */}
         <VirtualRows items={timeline} rows={virtualRows} rowAttributes={(_row,index)=>rowFacts[index]} rowClassName={row => row.reference ? "" : "pb-1"}>{({i, key, reference}) => {
           if (reference) return sourceBinding && <HistoryRecordContent id={id} binding={sourceBinding} reference={reference} machine={home??""} shown={home??""}
             owner={recordOwner} emptyRecords={emptyRecords} measuredHeight={virtualRows.virtualizer.itemSizeCache.get(key) ?? 0}

@@ -457,6 +457,9 @@ impl Codex {
 pub(crate) fn is_replay_metadata(record: &serde_json::Value) -> bool {
     let payload = &record["payload"];
     match record["type"].as_str() {
+        // Rollout headers can include an entire tool catalog. Only a header
+        // with the same identity fields used by read_meta is known metadata.
+        Some("session_meta") => session_meta_id(payload).is_some(),
         Some("turn_context") => {
             ["turn_id", "cwd", "model"].iter().all(|key| {
                 payload[*key]
@@ -884,6 +887,13 @@ struct Meta {
     is_subagent: bool,
 }
 
+fn session_meta_id(payload: &serde_json::Value) -> Option<&str> {
+    payload["id"]
+        .as_str()
+        .or_else(|| payload["session_id"].as_str())
+        .filter(|id| !id.is_empty())
+}
+
 fn read_meta(path: &Path) -> Option<Meta> {
     use std::io::BufRead;
     let file = std::fs::File::open(path).ok()?;
@@ -897,10 +907,7 @@ fn read_meta(path: &Path) -> Option<Meta> {
     }
     let p = &v["payload"];
     Some(Meta {
-        session_id: p["id"]
-            .as_str()
-            .or_else(|| p["session_id"].as_str())?
-            .to_owned(),
+        session_id: session_meta_id(p)?.to_owned(),
         cwd: p["cwd"].as_str().map(str::to_owned),
         // originator is inherited by spawned threads. The source records
         // that role explicitly, independently of the shared session_id.

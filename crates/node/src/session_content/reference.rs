@@ -78,7 +78,12 @@ impl ContentReference {
                 ContentEvent::Update {
                     update,
                     starts_message,
-                } => entries.push((index, ProjectedBody::Note(update), starts_message)),
+                } => {
+                    // The preview also works without an activity index.
+                    if !super::journal::is_control_update(&update) {
+                        entries.push((index, ProjectedBody::Note(update), starts_message));
+                    }
+                }
                 ContentEvent::LocalUserEcho
                 | ContentEvent::LiveOnlyNotice
                 | ContentEvent::Turn { .. } => {}
@@ -538,8 +543,13 @@ mod tests {
         );
         let acp = ContentReference::observed(&observed(9));
         let notice = json!({"kind":"update","notification":{"sessionId":"s","update":{"sessionUpdate":"notice","severity":"warning","title":"transient"}}});
-        let projected = acp.body_projection(&notice.to_string()).unwrap();
-        assert!(projected.complete && projected.entries.is_empty());
+        let commands = json!({"kind":"update","notification":{"sessionId":"s","update":{
+            "sessionUpdate":"available_commands_update","availableCommands":[]
+        }}});
+        for control in [notice, commands] {
+            let projected = acp.body_projection(&control.to_string()).unwrap();
+            assert!(projected.complete && projected.entries.is_empty());
+        }
     }
 
     #[test]
@@ -614,6 +624,7 @@ mod tests {
         reference.namespace = ObservationNamespace::Native;
         reference.agent = "codex".into();
         for record in [
+            serde_json::json!({"type":"session_meta","payload":{"id":"s","dynamic_tools":[]}}),
             serde_json::json!({"type":"compacted","payload":{"replacement_history":[]}}),
             serde_json::json!({"type":"response_item","payload":{"type":"reasoning","summary":[],"encrypted_content":"opaque"}}),
             serde_json::json!({"type":"event_msg","payload":{"type":"item_completed",
@@ -628,6 +639,7 @@ mod tests {
         }
         for record in [
             serde_json::json!({"type":"new_format","payload":{}}),
+            serde_json::json!({"type":"session_meta","payload":{}}),
             serde_json::json!({"type":"compacted"}),
             serde_json::json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage"}}}),
         ] {

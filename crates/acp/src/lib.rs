@@ -138,14 +138,9 @@ pub struct Facts {
     pub embeds: bool,
     /// The agent can list its own sessions (`sessionCapabilities.list`).
     pub lists: bool,
-    /// The agent said it needs somebody to log in before a session can
-    /// open — carried from the handshake rather than discovered by
-    /// failing, so a face can say so before the first turn instead of
-    /// after it.
-    ///
-    /// Not the same fact as [`Refusal::Login`]: that one is a session
-    /// that was actually refused, this one is the agent advertising
-    /// that it has ways to log in at all.
+    /// Compatibility field on opened sessions. Login methods remain in
+    /// `protocol`. An opening rejected for authentication returns
+    /// [`Refusal::Login`] instead of publishing session facts.
     pub needs_login: bool,
 }
 
@@ -1258,7 +1253,6 @@ async fn open_one(
         caps.prompt_capabilities.embedded_context,
         caps.session_capabilities.list.is_some(),
     );
-    let needs_login = !hello.auth_methods.is_empty();
     let facts = Facts {
         protocol,
         replays,
@@ -1266,13 +1260,7 @@ async fn open_one(
         images,
         embeds,
         lists,
-        // **Advertising a way in means there is a door.** An agent with
-        // no auth methods at all cannot be asking anyone to log in;
-        // one that lists them is telling a client to expect it. Read as
-        // a boolean rather than carried whole because khor cannot walk
-        // anybody through a vendor's login anyway — what a face can do
-        // with this is say why nothing opened, which needs one bit.
-        needs_login,
+        needs_login: false,
     };
     if let Some(source) = environment.fork_from.as_ref() {
         if resume.is_some()
