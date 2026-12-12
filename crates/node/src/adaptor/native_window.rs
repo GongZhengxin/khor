@@ -436,7 +436,9 @@ mod tests {
         let window = NativeWindow::legacy(raw);
         window.validate().unwrap();
         assert_eq!(window.hidden.len(), 2);
-        assert!(!codex::is_replay_metadata(&json!({"type":"session_meta","payload":{}})));
+        assert!(!codex::is_replay_metadata(
+            &json!({"type":"session_meta","payload":{}})
+        ));
     }
 
     #[test]

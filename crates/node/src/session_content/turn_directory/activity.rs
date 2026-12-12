@@ -1046,7 +1046,10 @@ mod tests {
                 },
             );
             assert!(result.calls.is_empty());
-            assert_eq!(result.handled, if handled { vec![position] } else { vec![] });
+            assert_eq!(
+                result.handled,
+                if handled { vec![position] } else { vec![] }
+            );
         }
     }
 
