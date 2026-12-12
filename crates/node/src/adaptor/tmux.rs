@@ -662,10 +662,12 @@ impl Tmux {
     /// same history rows unjoined as well, which place an anchor
     /// ([`HistoryRead::place`]).
     fn read_history(&self, session: &str, window: usize, rows: bool) -> Option<HistoryRead> {
-        // A line no capture can hold: tmux prints the unit separator as
-        // itself only under `-u`, which `spawn` passes.
-        let split = "\x1fkhor-screen\x1f";
-        let unjoined = "\x1fkhor-rows\x1f";
+        // A capture expands terminal tabs into cells. display-message
+        // preserves tabs on both tmux 3.0a and 3.4; the latter quotes a
+        // unit separator as literal \\037 even under -u. Keep the frame
+        // markers distinct without unescaping any captured user text.
+        let split = "\tkhor-screen\t";
+        let unjoined = "\tkhor-rows\t";
         let start = format!("-{window}");
         let mut args = vec![
             "display-message",
@@ -2547,6 +2549,12 @@ mod tests {
         s.tmux(&[
             "-f",
             "/dev/null",
+            // history-limit is copied when the pane is created.
+            "set-option",
+            "-g",
+            "history-limit",
+            "20000",
+            ";",
             "new-session",
             "-d",
             "-s",
@@ -2558,7 +2566,6 @@ mod tests {
             "/bin/sh",
         ]);
         s.until_present("one");
-        s.tmux(&["set-option", "-t", "one", "history-limit", "20000"]);
         s.tmux(&["set-option", "-t", "one", "@khor_row", "shell/9-9"]);
         s.tmux(&[
             "send-keys",
@@ -2583,7 +2590,50 @@ mod tests {
             (12001..12050).contains(&held_last),
             "the anchor is inside the red run: {held_last}"
         );
-        assert!(next.lead.ends_with("\x1b[31m"), "{:?}", next.lead);
+        // tmux may reset the foreground at each captured line's end
+        // and reapply red before the next number. The colour at that
+        // number includes both the carried lead and its line prefix.
+        let number = (held_last + 1).to_string();
+        let first = next.lines.first().expect("the increment has a first line");
+        let (prefix, _) = first
+            .split_once(&number)
+            .expect("the next number is present");
+        let colour = escapes(&[next.lead.clone(), prefix.to_owned()]);
+        assert!(colour.ends_with("\x1b[31m"), "{colour:?}: {first:?}");
+    }
+
+    #[test]
+    fn history_keeps_literal_octal_marker_text() {
+        if !have_tmux() {
+            return;
+        }
+        let s = Server::start("hist-octal");
+        s.tmux(&[
+            "-f",
+            "/dev/null",
+            "new-session",
+            "-d",
+            "-s",
+            "one",
+            "/bin/sh",
+        ]);
+        s.until_present("one");
+        s.tmux(&["set-option", "-t", "one", "@khor_row", "shell/9-9"]);
+        s.tmux(&[
+            "send-keys",
+            "-t",
+            "one",
+            r"printf '%s\n' '\037khor-screen\037' '\037khor-rows\037'; seq 1 80",
+            "Enter",
+        ]);
+        until_shown(&s, "one", "80");
+        let history = s.at().history("shell/9-9", None).unwrap();
+        let lines = plains(&history.lines);
+        assert!(lines.iter().any(|l| l.trim_end() == r"\037khor-screen\037"));
+        assert!(lines.iter().any(|l| l.trim_end() == r"\037khor-rows\037"));
+        let mut seen = numbers(&history.lines);
+        seen.extend(numbers(&history.screen));
+        assert_eq!(seen, (1..=80).collect::<Vec<_>>());
     }
 
     /// An answer bigger than a frame keeps its newest lines, in the
