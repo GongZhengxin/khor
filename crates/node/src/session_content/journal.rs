@@ -996,6 +996,7 @@ pub(super) fn is_control_update(notification: &serde_json::Value) -> bool {
 
 pub(crate) fn parse_record(text: &str) -> Vec<super::ContentEvent> {
     use super::ContentEvent;
+    use agent_client_protocol::schema::v1::{SessionNotification, SessionUpdate};
     let Ok(mut record) = serde_json::from_str::<serde_json::Value>(text) else {
         return vec![ContentEvent::Reference];
     };
@@ -1031,10 +1032,23 @@ pub(crate) fn parse_record(text: &str) -> Vec<super::ContentEvent> {
             let Some(notification) = object.remove("notification") else {
                 return vec![ContentEvent::Reference];
             };
-            if serde_json::from_value::<agent_client_protocol::schema::v1::SessionNotification>(
-                notification.clone(),
-            )
-            .is_err()
+            let Ok(parsed) = serde_json::from_value::<SessionNotification>(notification.clone())
+            else {
+                return vec![ContentEvent::Reference];
+            };
+            // ACP tolerates invalid lists by defaulting to an empty list or
+            // skipping bad entries. Neither proves the original is redundant.
+            let inventory = match &parsed.update {
+                SessionUpdate::AvailableCommandsUpdate(list) => {
+                    Some(("availableCommands", list.available_commands.len()))
+                }
+                SessionUpdate::ConfigOptionUpdate(list) => {
+                    Some(("configOptions", list.config_options.len()))
+                }
+                _ => None,
+            };
+            if let Some((key, count)) = inventory
+                && notification["update"][key].as_array().map(Vec::len) != Some(count)
             {
                 return vec![ContentEvent::Reference];
             }

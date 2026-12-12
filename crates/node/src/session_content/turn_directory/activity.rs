@@ -1025,12 +1025,16 @@ mod tests {
         let malformed = json!({
             "sessionUpdate":"available_commands_update","availableCommands":"x".repeat(80000)
         });
+        let partial = json!({
+            "sessionUpdate":"config_option_update","configOptions":[{"invalid":"x".repeat(80000)}]
+        });
         for (body, handled) in [
             (commands, true),
             (config, true),
             (message, false),
             (unknown, false),
             (malformed, false),
+            (partial, false),
         ] {
             // Each file exceeds the inline limit but fits a synchronous index build.
             let dir = tempfile::tempdir().unwrap();
