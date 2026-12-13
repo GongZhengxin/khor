@@ -19,7 +19,7 @@ node apps/gui/scripts/check-shell-navigation.mjs
 node apps/gui/scripts/check-update-preparation-lifecycle.mjs
 ```
 
-分别为 7、8、3 项。读取使用真实生产 hook／pollQueue，控制 React 调度、传输及计时器；导航使用真实控制器和提取的 App 命令体；更新使用真实窗口桥／RestartChecklist，控制原生回复。不访问用户目录、不启动浏览器或 App。`--legacy` 对三个入口读取固定基线 `48b46374e` 的相关生产源码，预期非零退出：读取 5 例失败、导航实际命令 2 例失败、更新 1 例失败。新增检查进入 `npm run frontend-async-lifecycle`，既有 `test:unit` 会执行。原有 frontend-async-lifecycle 需要已安装 esbuild；本机不安装依赖。
+分别为 7、8、3 项。既有 `node apps/gui/scripts/check-session-link-routing.mjs` 已改为真实 SessionLinkScope→真实 handoff 事件的9项检查；不再从 App 提取已删除的 sessionHome。`--drop-session` 仅在内存去掉源会话参数作负控，必须失败。生产检查使用已声明的 typescript devDependency 做内存 JSX 转换，无产品构建或磁盘产物。读取使用真实生产 hook／pollQueue，控制 React 调度、传输及计时器；导航使用真实控制器和提取的 App 命令体；更新使用真实窗口桥／RestartChecklist，控制原生回复。不访问用户目录、不启动浏览器或 App。`--legacy` 对三个入口读取固定基线 `48b46374e` 的相关生产源码，预期非零退出：读取 5 例失败、导航实际命令 2 例失败、更新 1 例失败。新增检查进入 `npm run frontend-async-lifecycle`，既有 `test:unit` 会执行。原有 frontend-async-lifecycle 需要已安装 esbuild；本机不安装依赖。
 
 整合候选在构建机执行 `npm run test:types`、`npm run frontend-async-lifecycle`、`npm run settings-navigation`，以及完整 Quality。正式 App Lab 增补：
 
