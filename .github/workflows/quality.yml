@@ -454,6 +454,10 @@ jobs:
       - name: Verify terminal connection failure and recovery boundaries
         run: |
           cargo test --locked -p khor-node --lib acp_management::tests -- --test-threads=1
+          # The same routing test must preserve pinned native programs even
+          # when the runner has npx. A registered ACP launch still wins.
+          command -v npx
+          KHOR_CLAUDE=/fixture/claude KHOR_CODEX=/fixture/codex cargo test --locked -p khor-node --lib acp_management::tests::setup_and_creation_resolve_builtins_without_extension_registrations -- --exact
           cargo test --locked -p khor-node --lib acp_process::tests -- --test-threads=1
           cargo test --locked -p khor-node --lib adaptor::media::tests -- --test-threads=1
           cargo test --locked -p khor-node --lib dsh_ -- --test-threads=1

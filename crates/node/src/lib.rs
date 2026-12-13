@@ -5287,27 +5287,26 @@ impl Node {
 
     fn picked_agent(&self, agent: &str) -> Result<Picked, String> {
         let native = if agent.is_empty() { "claude" } else { agent };
-        if let Some(alias) = match native {
-            "claude" => Some("claude-acp"),
-            "codex" => Some("codex-acp"),
-            _ => None,
-        } {
-            // A deliberate registration wins even if its executable is missing:
-            // failure must name that configuration, never switch providers.
-            if let Some(spec) = self
-                .agents_loaded()?
-                .doc
-                .get(alias)
-                .or_else(|| agent_fleet::acp_spec(native))
-            {
-                return Ok(Picked::Registered(native.into(), spec));
+        let (alias, program, shim) = match native {
+            adaptor::claude::VENDOR => ("claude-acp", "KHOR_CLAUDE", Picked::Claude),
+            adaptor::codex::VENDOR => ("codex-acp", "KHOR_CODEX", Picked::Codex),
+            name => {
+                let spec = self.agent_or_refuse(name)?;
+                return Ok(Picked::Registered(name.to_owned(), spec));
             }
+        };
+        // A deliberate registration wins even if its executable is missing.
+        // Otherwise a pinned vendor executable belongs to the native shim:
+        // finding npx must not switch the program or its login context.
+        if let Some(spec) = self.agents_loaded()?.doc.get(alias) {
+            return Ok(Picked::Registered(native.into(), spec));
         }
-        Ok(match agent {
-            "" | adaptor::claude::VENDOR => Picked::Claude,
-            adaptor::codex::VENDOR => Picked::Codex,
-            name => Picked::Registered(name.to_owned(), self.agent_or_refuse(name)?),
-        })
+        if std::env::var_os(program).is_none()
+            && let Some(spec) = agent_fleet::acp_spec(native)
+        {
+            return Ok(Picked::Registered(native.into(), spec));
+        }
+        Ok(shim)
     }
 
     /// Opens a fresh agent session where the wizard pointed (会话身份批B:
