@@ -13,7 +13,9 @@
 //! and its tmux client. Then: tmux asks khor's terminal for
 //! modifyOtherKeys (level 1 on tmux 3.2–3.4, level 2 since 3.5), and the face's
 //! Shift+Enter (`CSI 27 ; 2 ; 13 ~`, `lib/term-kitty.ts`) reaches the pane
-//! program as those same bytes, where a plain Enter stays a CR.
+//! as modified Enter: tmux 3.4 emits `CSI 13 ; 2 u`; 3.5+ defaults to the
+//! xterm form and also supports a csi-u output option. Each exact output
+//! is checked separately, while a plain Enter stays a CR in every case.
 //!
 //! **Never the user's tmux**: own socket under its own `TMUX_TMPDIR`,
 //! `-f /dev/null`, `TMUX` cleared. No tmux, or one older than 3.2 (no
@@ -225,6 +227,21 @@ fn attach_and_check(root: &Path, vendors: &Path) {
     let outer_level = if (major, minor) < (3, 5) { 1 } else { 2 };
     let outer_request = format!("\x1b[>4;{outer_level}m");
     eprintln!("tmux {version}: expecting outer modifyOtherKeys level {outer_level}");
+    // This is a separate protocol boundary from the outer request.
+    // tmux 3.4 input-keys.c always emits modified keys as CSI-u and has
+    // no extended-keys-format option. Since 3.5 that option exists and
+    // defaults to xterm. Both forms mean code 13 + Shift modifier 2.
+    let configurable_pane_format = (major, minor) >= (3, 5);
+    let pane_shift_enter: &[u8] = if configurable_pane_format {
+        assert_eq!(
+            s.tmux(&["show-options", "-sv", "extended-keys-format"]),
+            "xterm",
+            "the isolated server uses tmux's default output format"
+        );
+        b"\x1b[27;2;13~"
+    } else {
+        b"\x1b[13;2u"
+    };
 
     let id = tmux
         .sweep(&Procs::snapshot())
@@ -272,20 +289,45 @@ fn attach_and_check(root: &Path, vendors: &Path) {
             }
         }
 
-        // The face sends these same Shift+Enter bytes at either outer
-        // level, while the pane asked for level 2. Plain Enter stays CR.
-        write_frame(&mut conn, &ClientOp::Input(b"\x1b[27;2;13~".to_vec())).unwrap();
-        write_frame(&mut conn, &ClientOp::Input(b"\r".to_vec())).unwrap();
+        // Khor's input does not depend on the server's output format:
+        // send the same Shift+Enter and plain Enter through the host.
+        // tmux may translate the former; it must preserve code 13 plus
+        // Shift, and leave the latter as one CR. Never accept bare CR
+        // for both keys or accept either escape spelling arbitrarily.
         let read = || std::fs::read(&log).unwrap_or_default();
-        until("the keys to reach the pane program", || {
-            read().ends_with(b"\r")
-        });
-        assert_eq!(
-            read(),
-            b"\x1b[27;2;13~\r",
-            "{:?}",
-            String::from_utf8_lossy(&read())
-        );
+        let mut expected = Vec::new();
+        let mut send_and_expect = |pane_shift: &[u8]| {
+            let before = expected.len();
+            write_frame(&mut conn, &ClientOp::Input(b"\x1b[27;2;13~".to_vec())).unwrap();
+            write_frame(&mut conn, &ClientOp::Input(b"\r".to_vec())).unwrap();
+            expected.extend_from_slice(pane_shift);
+            expected.push(b'\r');
+            until(
+                "both keys to reach the pane in its exact output format",
+                || {
+                    let bytes = read();
+                    bytes.len() > before && bytes.ends_with(b"\r")
+                },
+            );
+            assert_eq!(
+                read(),
+                expected,
+                "tmux {version}, expected Shift+Enter {:?} then plain CR; received {:?}",
+                String::from_utf8_lossy(pane_shift),
+                String::from_utf8_lossy(&read())
+            );
+        };
+        send_and_expect(pane_shift_enter);
+        if configurable_pane_format {
+            // Also prove the CSI-u spelling with the same outer level 2
+            // and unchanged Khor input. Only this private server changes.
+            s.tmux(&["set-option", "-s", "extended-keys-format", "csi-u"]);
+            assert_eq!(
+                s.tmux(&["show-options", "-sv", "extended-keys-format"]),
+                "csi-u"
+            );
+            send_and_expect(b"\x1b[13;2u");
+        }
     }));
 
     // Take the host down by its pid; `Server` takes the rest.

@@ -43,6 +43,8 @@ Original failure evidence: run 48988408248, `additional-tmux-baseline.log` and `
 
 The scoped commits from the separate runtime branch are 0995e311f (history marker framing, pane creation history-limit and color-at-next-number assertion) and cbfdf5bc0 (versioned quoted pane rows, exact unquoting, multiline metadata and malformed-row isolation). They modify only `crates/node/src/adaptor/tmux.rs`; resident architecture changes were not imported. Raw frozen 3.0a and 3.4 output fixtures test the quoted parser. No global unescape of captured user text is performed.
 
+The key integration checks two distinct protocol boundaries. Khor sends `ESC[27;2;13~` for Shift+Enter and `CR` for ordinary Enter into its host in every case. Upstream tmux 3.4's [input-keys.c](https://raw.githubusercontent.com/tmux/tmux/3.4/input-keys.c) transcodes modified Enter to `ESC[13;2u` and has no `extended-keys-format` option. In tmux 3.5+, [that option](https://raw.githubusercontent.com/tmux/tmux/3.5/options-table.c) defaults to `xterm`, emitting `ESC[27;2;13~`; explicit `csi-u` emits `ESC[13;2u`. Both encode key code 13 with Shift modifier 2, while unmodified Enter remains one CR. The fixture asserts each exact expected output independently, including an extra private-server `csi-u` pass on 3.5+. It does not accept arbitrary encodings or bare CR for Shift+Enter. This establishes key identity through tmux, not whether a particular vendor program binds the key to a newline; vendor continuation acceptance remains separate.
+
 Quality now runs all tmux unit tests and four real-terminal integration suites after its existing native compilation. To reproduce an exact original failure first, then extend:
 
 ```sh
