@@ -407,6 +407,32 @@ mod tests {
         }
     }
     fn save(node: &Node, snapshot: &Snapshot) {
+        // A real successful refresh publishes AgentDoc.seen as well as the
+        // private admission snapshot. A read-only observation resolves its
+        // source from that catalog; saving only Snapshot fabricated an
+        // incomplete refresh and fell through to a nonexistent Journal.
+        let mut loaded = node.agents_loaded().unwrap();
+        loaded
+            .doc
+            .set_seen(
+                "codex-acp",
+                &crate::AgentAnswer::Sessions {
+                    home: Some(node.device().0),
+                    rows: snapshot
+                        .catalog
+                        .sessions
+                        .iter()
+                        .map(|row| crate::AgentSeen {
+                            id: row.id.clone(),
+                            cwd: row.cwd.display().to_string(),
+                            title: row.title.clone(),
+                            updated_at: row.updated_at.clone(),
+                        })
+                        .collect(),
+                },
+            )
+            .unwrap();
+        loaded.store.flush(&loaded.doc).unwrap();
         let path = snapshot_path(node.root(), "codex-acp");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, serde_json::to_vec(snapshot).unwrap()).unwrap();
