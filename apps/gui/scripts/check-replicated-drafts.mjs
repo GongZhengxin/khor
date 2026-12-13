@@ -84,3 +84,13 @@ preparing.begin('gui:prepare','stale-render',staleId);
 assert.equal(preparing.get('gui:prepare'),'another current revision','a stale render cannot hide current input');
 preparing.committed('stale-render');await preparing.sync();
 assert.equal(preparing.get('gui:prepare'),'another current revision');
+
+const retrying=store();retrying.set('gui:retry','first attempt');
+retrying.begin('gui:retry','refused-attempt');
+retrying.set('gui:retry','newer text while the first attempt fails');
+retrying.failed('refused-attempt','failed',true);
+retrying.retry('refused-attempt','explicit-retry');
+assert.equal(retrying.get('gui:retry'),'newer text while the first attempt fails','explicit retry must not hide newer input');
+retrying.committed('explicit-retry');await retrying.sync();
+retrying.failed('refused-attempt');
+assert.equal(retrying.get('gui:retry'),'newer text while the first attempt fails','retry receipt and late old failure cannot consume a newer editor revision');
