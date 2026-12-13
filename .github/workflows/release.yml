@@ -4,6 +4,11 @@ on:
     tags: ['v*-rc.*']
   workflow_dispatch:
     inputs:
+      scope:
+        description: Desktop preflight builds and installs packages without CLI-only builds, iOS, notarization or publication; tags always run all
+        type: choice
+        options: [all, desktop]
+        default: all
       signed:
         description: Build Apple distribution artifacts (apple-signing environment required)
         type: boolean
@@ -27,6 +32,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - name: Keep desktop preflight unsigned and unpublished
+        if: github.event_name == 'workflow_dispatch' && inputs.scope == 'desktop'
+        env:
+          SIGNED: ${{ inputs.signed }}
+        run: test "$SIGNED" != true
       - id: intent
         env:
           GH_TOKEN: ${{ github.token }}
@@ -35,6 +45,7 @@ jobs:
     needs: prepare
     uses: ./.github/workflows/frontend.yml
   quality:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope != 'desktop' }}
     needs: frontend
     uses: ./.github/workflows/quality.yml
     with:
@@ -83,6 +94,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   native:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope != 'desktop' }}
     needs: [frontend, agent-runtime]
     timeout-minutes: 90
     strategy:
@@ -242,6 +254,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   mac-submit:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope != 'desktop' }}
     needs: [prepare, mac-app]
     runs-on: macos-26
     timeout-minutes: 15
@@ -337,6 +350,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
   ios:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope != 'desktop' }}
     needs: [prepare, frontend]
     runs-on: macos-26
     timeout-minutes: 90
@@ -436,6 +450,7 @@ jobs:
     with:
       reuse_agent_runtime: true
   candidate:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope != 'desktop' }}
     needs: [quality, native, ios, mac-notarize, desktop, windows-desktop]
     runs-on: ubuntu-24.04
     steps:
