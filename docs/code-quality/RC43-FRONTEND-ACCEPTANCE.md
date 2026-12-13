@@ -4,7 +4,7 @@ B 线基线 `48b46374e`；本机 source-only。以下自动化入口已准备，
 
 ## 本批结构与回归
 
-- `use-shell-readings.ts` 独占列表读取状态、轮询队列、前后台心跳及手动刷新；App 保留路由、完成通知策略和展示。切换排序、上锁、卸载撤销刷新所有权，旧错误不污染新诊断；设备回执也按请求顺序接收。最新焦点策略通过提交后的 ref 读取，焦点切换不额外请求列表。设备轮询仅在机器页进入／离开时改变节奏；切换其他页不重复读取设备。
+- `use-shell-readings.ts` 独占列表读取状态、轮询队列、前后台心跳及手动刷新；App 保留路由、完成通知策略和展示。切换排序、上锁、卸载撤销刷新所有权，旧错误不污染新诊断；设备回执也按请求顺序接收。最新焦点策略通过提交后的 ref 读取，焦点切换不额外请求列表。刷新命令保持稳定，开始时读取已提交的 active／locked／arrangeBy：较早 mutation 的 then 延迟发起时，锁后／卸载后不再启动 sync，换序后使用当前排序。设备轮询仅在机器页进入／离开时改变节奏；切换其他页不重复读取设备。
 - `ShellNavigation`／`use-shell-navigation` 独占整组批准、异步意图及卸载；设置编辑器仍决定能否离开。文件查工作区前取得意图，迟到结果不能盖过后来打开的设置或其他文件；取消仍保留页面与草稿。完整 App 的两处真实命令体另做受控回执检查。
 - 更新准备仅允许同一 nonce 的失败释放窗口状态。旧准备结束后迟到的失败不能解除新准备；阻碍原因、匹配 resume、重试和清理保持原协议。
 - 未改材质、模糊、ScrollArea、拨盘、ACP 数据／导入或原生后端。macOS 残影是否仍存在须按下表实测，不能从源码收口推断已消失。
@@ -19,7 +19,7 @@ node apps/gui/scripts/check-shell-navigation.mjs
 node apps/gui/scripts/check-update-preparation-lifecycle.mjs
 ```
 
-分别为 7、8、3 项。既有 `node apps/gui/scripts/check-session-link-routing.mjs` 已改为真实 SessionLinkScope→真实 handoff 事件的9项检查；不再从 App 提取已删除的 sessionHome。`--drop-session` 仅在内存去掉源会话参数作负控，必须失败。生产检查使用已声明的 typescript devDependency 做内存 JSX 转换，无产品构建或磁盘产物。读取使用真实生产 hook／pollQueue，控制 React 调度、传输及计时器；导航使用真实控制器和提取的 App 命令体；更新使用真实窗口桥／RestartChecklist，控制原生回复。不访问用户目录、不启动浏览器或 App。`--legacy` 对三个入口读取固定基线 `48b46374e` 的相关生产源码，预期非零退出：读取 5 例失败、导航实际命令 2 例失败、更新 1 例失败。新增检查进入 `npm run frontend-async-lifecycle`，既有 `test:unit` 会执行。原有 frontend-async-lifecycle 需要已安装 esbuild；本机不安装依赖。
+分别为 10、8、3 项。既有 `node apps/gui/scripts/check-session-link-routing.mjs` 已改为真实 SessionLinkScope→真实 handoff 事件的9项检查；不再从 App 提取已删除的 sessionHome。`--drop-session` 仅在内存去掉源会话参数作负控，必须失败。生产检查使用已声明的 typescript devDependency 做内存 JSX 转换，无产品构建或磁盘产物。读取使用真实生产 hook／pollQueue，控制 React 调度、传输及计时器；导航使用真实控制器和提取的 App 命令体；更新使用真实窗口桥／RestartChecklist，控制原生回复。不访问用户目录、不启动浏览器或 App。`--legacy` 对三个入口读取固定基线 `48b46374e` 的相关生产源码，预期非零退出：读取 8 例失败、导航实际命令 2 例失败、更新 1 例失败。`check-shell-readings.mjs --source-ref=8f2bf96ab` 可复现延迟调用旧 refresh 的3例失败；当前版本10/10通过。新增检查进入 `npm run frontend-async-lifecycle`，既有 `test:unit` 会执行。原有 frontend-async-lifecycle 需要已安装 esbuild；本机不安装依赖。
 
 整合候选在构建机执行 `npm run test:types`、`npm run frontend-async-lifecycle`、`npm run settings-navigation`，以及完整 Quality。正式 App Lab 增补：
 

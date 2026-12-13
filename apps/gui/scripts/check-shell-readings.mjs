@@ -8,7 +8,8 @@ import { pollQueue } from '../src/lib/poll-queue.ts';
 
 const legacy = process.argv.includes('--legacy');
 const base = '48b46374e';
-let source = readFileSync(new URL('../src/hooks/use-shell-readings.ts', import.meta.url), 'utf8');
+const sourceRef=process.argv.find(arg=>arg.startsWith('--source-ref='))?.slice('--source-ref='.length);
+let source = sourceRef?execFileSync('git',['show',sourceRef+':apps/gui/src/hooks/use-shell-readings.ts'],{encoding:'utf8'}):readFileSync(new URL('../src/hooks/use-shell-readings.ts', import.meta.url), 'utf8');
 if (legacy) {
   // Execute the original App effects and refresh without maintaining a mock of
   // their policy. Fixed baseline is the RC43 B worktree's starting commit.
@@ -48,19 +49,19 @@ const originals={window:globalThis.window,setInterval:globalThis.setInterval,cle
 const turns=async()=>{for(let i=0;i<30;i++)await Promise.resolve();};
 let timerId=0;
 function mount(overrides={}){
-  const timers=new Map(),sessions=[],devices=[],faces=[],announced=[];
+  const timers=new Map(),sessions=[],devices=[],faces=[],announced=[],syncs=[];
   globalThis.window={setInterval(fn,ms){const id=++timerId;timers.set(id,{fn,ms,interval:true});return id;},clearInterval(id){timers.delete(id);},setTimeout(fn,ms){const id=++timerId;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);}};
   globalThis.setInterval=window.setInterval;globalThis.clearInterval=window.clearInterval;globalThis.setTimeout=window.setTimeout;globalThis.clearTimeout=window.clearTimeout;
   transport.fetchSessions=order=>{const d=deferred();sessions.push({...d,order});return d.promise;};
   transport.fetchDevices=()=>{const d=deferred();devices.push(d);return d.promise;};
-  transport.faceHere=async value=>{faces.push(value);};transport.syncNow=async()=>{};transport.syncSessionDrafts=()=>{};
+  transport.faceHere=async value=>{faces.push(value);};transport.syncNow=async()=>{syncs.push(true);};transport.syncSessionDrafts=()=>{};
   const h={slots:[],cursor:0,effects:[],closed:false,lateSets:0,options:{arrangeBy:'recent',hidden:false,woken:0,locked:false,watchDevices:false,onSessions:rows=>announced.push(rows),...overrides},
     render(change={}){Object.assign(h.options,change);h.cursor=0;h.effects=[];active=h;h.value=useShellReadings(h.options);active=null;for(const effect of h.effects)effect();return h.value;},
     close(){h.closed=true;for(const slot of h.slots)slot?.cleanup?.();},
     async flush(){await turns();if(!h.closed)h.render();},
     beat(ms){for(const t of [...timers.values()])if(t.interval&&t.ms===ms)t.fn();},
   };
-  h.render();return Object.assign(h,{sessions,devices,faces,announced,timers});
+  h.render();return Object.assign(h,{sessions,devices,faces,announced,timers,syncs});
 }
 const results=[];
 const reported=[];const reportError=console.error;console.error=(...args)=>reported.push(args);
@@ -82,6 +83,29 @@ try {
     const refresh=f.value.refresh();await f.flush();const old=f.sessions.at(-1),oldDevices=f.devices.at(-1);
     f.render({arrangeBy:'name'});await f.flush();old.resolve([{id:'old-order'}]);oldDevices.resolve([]);await refresh;await f.flush();assert.deepEqual(f.value.rawRows,[]);
     const pending=f.value.refresh();await f.flush();const late=f.sessions.at(-1),lateDevices=f.devices.at(-1);f.close();late.resolve([]);lateDevices.resolve([]);await pending;assert.equal(f.lateSets,0);
+  });
+  for (const departure of ['lock','sort','unmount']) await check('delayed old refresh starts only in current committed policy: '+departure,async own=>{
+    const f=mount();own(f);await f.flush();f.sessions[0].resolve([]);f.devices[0].resolve([]);await f.flush();
+    const oldRefresh=f.value.refresh;
+    if(departure==='unmount')f.close();else f.render(departure==='lock'?{locked:true}:{arrangeBy:'name'});
+    await f.flush();
+    // Settle the valid new-order poll before the old pinSession.then callback
+    // runs, so any further transport belongs to that delayed invocation.
+    if(departure==='sort'){f.sessions.at(-1).resolve([]);await f.flush();}
+    const sessionsBefore=f.sessions.length,devicesBefore=f.devices.length;
+    const work=oldRefresh();await f.flush();
+    for(const request of f.sessions.slice(sessionsBefore))request.resolve([{id:'delayed'}]);
+    for(const request of f.devices.slice(devicesBefore))request.resolve([{id:'delayed'}]);
+    await work;await f.flush();
+    if(departure==='sort'){
+      assert.equal(f.sessions.at(-1).order,'name','delayed callback must use current committed arrangement');
+      assert.equal(f.value.refresh,oldRefresh,'refresh is a stable current-policy command');
+      assert.equal(f.value.rawRows[0].id,'delayed');
+    }else{
+      assert.equal(f.syncs.length,0,'locked or unmounted callback must not start sync');
+      assert.equal(f.sessions.length,sessionsBefore);assert.equal(f.devices.length,devicesBefore);
+      assert.deepEqual(f.value.rawRows,[]);assert.deepEqual(f.value.devices,[]);assert.equal(f.lateSets,0);
+    }
   });
   await check('finish announcement uses current focus policy without a new read',async own=>{
     const calls=[];const f=mount({onSessions:()=>calls.push('old')});own(f);await f.flush();
@@ -112,5 +136,5 @@ try {
   globalThis.window=originals.window;globalThis.setInterval=originals.setInterval;globalThis.clearInterval=originals.clearInterval;globalThis.setTimeout=originals.setTimeout;globalThis.clearTimeout=originals.clearTimeout;
 }
 console.error=reportError;
-console.log(JSON.stringify({mode:legacy?'legacy '+base:'production',results},null,2));
+console.log(JSON.stringify({mode:legacy?'legacy '+base:sourceRef?'production source '+sourceRef:'production',results},null,2));
 if(results.some(r=>!r.pass))process.exitCode=1;

@@ -65,12 +65,15 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
   const announcer = useRef(onSessions);
   useLayoutEffect(() => { announcer.current = onSessions; }, [onSessions]);
   const lifetime = useRef(0);
+  const committedPolicy = useRef({ arrangeBy, locked, active: false });
   const deviceLifetime = useRef(0);
   useLayoutEffect(() => { deviceLifetime.current++; return () => { deviceLifetime.current++; }; }, [locked]);
   const waits = useRef(new Set<() => void>());
   useLayoutEffect(() => {
     lifetime.current++;
+    committedPolicy.current = { arrangeBy, locked, active: true };
     return () => {
+      committedPolicy.current.active = false;
       lifetime.current++;
       for (const release of waits.current) release();
       waits.current.clear();
@@ -247,7 +250,11 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
   // spinner does not wait for it — the round goes on, the next poll
   // reads what it brought.
   const refresh = useCallback(async () => {
-    if (locked) return;
+    // Mutations can retain this command in a .then until after a lock,
+    // rearrangement or unmount. Admit against the committed policy at call
+    // time, then keep that admission's lifetime across all async boundaries.
+    const policy = committedPolicy.current;
+    if (!policy.active || policy.locked) return;
     const owner = lifetime.current;
     // The timeout belongs to this refresh. Release it when sync finishes or
     // its owner leaves; a quick refresh must not retain a six-second timer.
@@ -262,7 +269,7 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
     if (owner !== lifetime.current) return;
     const request = ++sessionRequest.current;
     const device = ++deviceRequest.current;
-    const [sessions, machines] = await Promise.all([fetchSessions(arrangeBy), fetchDevices()]);
+    const [sessions, machines] = await Promise.all([fetchSessions(policy.arrangeBy), fetchDevices()]);
     if (owner !== lifetime.current) return;
     if (request >= sessionApplied.current) {
       sessionApplied.current = request;
@@ -273,6 +280,6 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
       deviceApplied.current = device;
       setDevices(machines);setDevicesRead(true);
     }
-  }, [arrangeBy, locked]);
+  }, []);
   return { rawRows, devices, rowsRead, devicesRead, sessionReadError, refresh };
 }
