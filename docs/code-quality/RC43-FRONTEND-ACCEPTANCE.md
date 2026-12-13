@@ -50,3 +50,9 @@ Lab 使用已由协调者启动的隔离实例，记录实际 origin／引擎／
 若候选由 rc.42 发起升级，rc.42 自身无法补上候选的新诊断；其行为单列。候选自身的多窗口诊断须再从隔离候选安装发起下一轮可丢弃演练验证。没有可安装目标或原生调度条件时，保留未执行，不能改为源码通过。
 
 机器新增回调通过 hook 的 refreshDevices 立即刷新机器列表，避免将旧 setDevices 写入者留在 App；它不等待 peer sync，也受提交策略／生命周期／设备回执顺序约束。`node apps/gui/scripts/check-shell-bindings.mjs`（既有typescript依赖）对五个拆分相关源文件做 noEmit+noResolve 的语法与未声明标识符检查，包括 JSX、嵌套闭包和传给 then 的回调；它纳入 frontend-async-lifecycle，不能代替完整 types。`--source-ref=e90c6621b` 能准确复现遗漏的 setDevices/TS2552。
+
+## P0-05 空白与明确认证失败 GUI 回归
+
+`cd apps/gui && npm run acp -- --startup-only` 运行既有正常 `acp` 门的启动部分，包含完整生产 App、ChatView 与会话设置菜单。新增1482／390宽的同一连续流程：初始空白、虽有authMethods和旧needs_login仍无误提示／启动记录／原始导出；先输入精确草稿，从实际菜单登录，接收带具体错误的authenticate control_result并显示alert，原草稿不变且没有发送；同一菜单明确重试登录成功后，错误清除、草稿仍在；发送后同一session获得send_committed和规范历史中的唯一用户消息／回复，输入清空且没有残留失败草稿。完整`npm run acp`也执行它，无需新package入口或workflow。
+
+fixture为`apps/gui/scripts/fixtures/authentication-retry.mjs`，仅代替传输／智能体，不替换组件、hook或草稿逻辑。首次命令入队的HTTP null不冒充认证成功，测试必须看到明确失败结果；未登录就发送和额外自动重试均由fixture拒绝。它证明GUI对认证结果的处理，不证明厂商真实账号能登录。开发机仅执行该fixture与真实canonical-chat fixture的协议状态/历史轻量检查及脚本语法；未启动浏览器，GUI结果待CI，不计为P0-05实机已通过。
