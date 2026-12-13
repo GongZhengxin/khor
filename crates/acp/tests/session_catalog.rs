@@ -1,5 +1,7 @@
 use khor_acp::{session_catalog, CatalogCapabilities};
 use serde_json::json;
+use std::time::Duration;
+use tokio::time::timeout;
 
 #[test]
 fn optional_archive_and_fork_facts_survive_the_pinned_sdk() {
@@ -131,6 +133,82 @@ async fn unsupported_or_identity_reusing_forks_are_refused() {
         if mode == "no-fork" {
             assert!(!requests.contains("session/fork"));
         }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn refused_or_interrupted_recovery_retries_the_exact_native_identity_without_creating() {
+    for mode in ["recovery-load", "recovery-resume"] {
+        let (root, command) = fixture(mode);
+        // Include separators, spaces and non-ASCII: never shorten or rebuild
+        // the provider's opaque identity from a title or a filesystem path.
+        let native = "provider/full id/原会话";
+        for fault in ["login", "refused", "disconnect"] {
+            std::fs::write(root.join("fault"), fault).unwrap();
+            let result = timeout(
+                Duration::from_secs(10),
+                khor_acp::start_resume(&command, root.clone(), native),
+            )
+            .await
+            .expect("a refused recovery must settle, not wait for a replacement");
+            let refusal = match result {
+                Err(refusal) => refusal,
+                Ok(_) => panic!("a refused recovery must not publish a usable session"),
+            };
+            if fault == "login" {
+                assert!(matches!(refusal, khor_acp::Refusal::Login(_)));
+            } else {
+                assert!(matches!(refusal, khor_acp::Refusal::Wont(_)));
+            }
+        }
+        std::fs::remove_file(root.join("fault")).unwrap();
+        let (handle, mut events) = timeout(
+            Duration::from_secs(10),
+            khor_acp::start_resume(&command, root.clone(), native),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(handle.session().to_string(), native);
+        assert!(!handle.facts().needs_login);
+        let ready = timeout(Duration::from_secs(10), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(ready, khor_acp::Event::Ready { session } if session.to_string() == native)
+        );
+        handle
+            .prompt("Check retained context without repeating its marker")
+            .await
+            .unwrap();
+        handle.shutdown().await.unwrap();
+        let requests = std::fs::read_to_string(root.join("methods.jsonl")).unwrap();
+        let requests: Vec<serde_json::Value> = requests
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let method = if mode == "recovery-load" {
+            "session/load"
+        } else {
+            "session/resume"
+        };
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|request| request["method"] == method)
+                .count(),
+            4
+        );
+        assert!(requests.iter().all(|request| matches!(
+            request["method"].as_str(),
+            Some("initialize" | "session/load" | "session/resume" | "session/prompt")
+        )));
+        assert!(requests
+            .iter()
+            .filter(|request| request["method"] != "initialize")
+            .all(|request| request["params"]["sessionId"] == native));
         std::fs::remove_dir_all(root).unwrap();
     }
 }
