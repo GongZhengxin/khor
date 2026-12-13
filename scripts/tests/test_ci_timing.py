@@ -20,6 +20,7 @@ class TimingTests(unittest.TestCase):
                'status': 'completed', 'conclusion': 'failure', 'html_url': 'https://example.test/run',
                'head_sha': 'a' * 40, 'run_attempt': 2}
         job = {'id': 1, 'name': 'native', 'conclusion': 'failure',
+               'created_at': '2026-12-12T00:00:20Z',
                'started_at': '2026-12-12T00:00:30Z', 'completed_at': '2026-12-12T00:02:00Z',
                'steps': [{'number': 1, 'name': 'build', 'conclusion': 'failure',
                           'started_at': '2026-12-12T00:00:30Z', 'completed_at': '2026-12-12T00:01:30Z'},
@@ -34,6 +35,10 @@ class TimingTests(unittest.TestCase):
         self.assertEqual(report['jobs'][0]['first_failed_step']['name'], 'build')
         self.assertEqual(report['jobs'][0]['seconds'], 90)
         self.assertEqual(report['jobs'][0]['start_offset_seconds'], 30)
+        self.assertEqual(report['jobs'][0]['queue_seconds'], 10)
+        self.assertEqual(report['jobs'][0]['retry']['command'], ['gh', 'run', 'rerun', '42', '--repo', 'owner/repo', '--job', '1'])
+        self.assertIsNone(report['jobs'][1]['queue_seconds'])
+        self.assertIsNone(report['jobs'][1]['retry'])
         self.assertIsNone(report['jobs'][1]['seconds'])
         self.assertEqual(request.call_count, 2)
         self.assertIn('--paginate', request.call_args.args[0])
