@@ -12,8 +12,8 @@
 //! it is not written yet (批⑦), and this file is what a reader should
 //! copy nothing from when it is.
 //!
-//! One request at a time, still — but for a terminal's drop, which runs
-//! on a thread of its own (item 71: its × must reach it). Measured on
+//! Serial except for a terminal's drop (item 71: its × must reach it)
+//! and one in-flight, read-only session preview. Measured on
 //! this server, 2026-08-21:
 //! a poll's own service time is ~3ms, but its p99 goes 3.5ms alone →
 //! 70ms with two clients → 107ms with four, because the 35–40ms list
@@ -106,6 +106,8 @@ fn serve() {
         .build()
         .expect("tokio runtime");
 
+    let rt = std::sync::Arc::new(rt);
+    let mut preview: Option<std::thread::JoinHandle<()>> = None;
     let server = tiny_http::Server::http(("127.0.0.1", port)).expect("bind loopback");
     println!("bridge listening on 127.0.0.1:{port}");
     for mut req in server.incoming_requests() {
@@ -190,6 +192,25 @@ fn serve() {
         let _ = req.as_reader().read_to_string(&mut body);
         let args: serde_json::Value =
             serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+        // Let a second caller reach the real admission lock while a provider
+        // holds a read open. Keep one extra worker at most, sharing the loop's
+        // runtime so a cached ACP reader outlives its first preview.
+        if cmd == "session_import"
+            && args["action"]["kind"] == "preview"
+            && preview.as_ref().is_none_or(|job| job.is_finished())
+        {
+            let (root, rt) = (root.clone(), rt.clone());
+            preview = Some(
+                std::thread::Builder::new()
+                    .name("bridge-preview".into())
+                    .stack_size(8 * 1024 * 1024)
+                    .spawn(move || {
+                        let _ = req.respond(json_response(answered(&rt, &root, &cmd, &args)));
+                    })
+                    .expect("start preview worker"),
+            );
+            continue;
+        }
         // **A drop runs beside the loop** (item 71): one `term_drop`
         // holds its request for as long as its files take to land, and
         // behind it the pill's progress asks and its × waited until
