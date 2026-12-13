@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {createServer} from 'vite';
 import {chromium, webkit} from 'playwright-core';
 import {listAtHome, listFocusVisible, listReadingAt} from './lib/list-scroll-position.mjs';
-import {checkListScrollAnchor} from './check-list-scroll-anchor.mjs';
+import {checkListScrollAnchor} from "./check-list-scroll-anchor.mjs";
 
 checkListScrollAnchor();
 
