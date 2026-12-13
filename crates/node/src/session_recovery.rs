@@ -207,6 +207,7 @@ impl LiveKind {
         &self,
         native: &Identity,
         record: &crate::session_content::Observation,
+        require_fresh: bool,
     ) -> Result<bool, String> {
         let journal_ended = self.observed_execution_ended(native)?;
         if record.reference.home != native.home
@@ -225,22 +226,19 @@ impl LiveKind {
         let Some(spec) = record.import_spec.as_ref() else {
             return Ok(journal_ended);
         };
-        // Read the actual registration and latest source proof at the final
-        // reservation boundary, including when invoked in a blocking worker.
-        let node = crate::Node::open(self.root.clone())?;
-        if node.device() != self.device {
-            return Ok(false);
-        }
         if crate::session_import::audited_external_source(&native.agent, spec) {
             let Some(cwd) = record.cwd.as_deref() else {
                 return Ok(false);
             };
-            node.external_import_ended(
-                &native.agent,
-                &native.native_id,
-                spec,
-                std::path::Path::new(cwd),
-            )
+            Ok(self.external_recovery_unblocked(native)?
+                && crate::session_import::external_recovery_ended(
+                    &self.root,
+                    native,
+                    spec,
+                    std::path::Path::new(cwd),
+                    require_fresh,
+                    journal_ended,
+                )?)
         } else {
             Ok(journal_ended)
         }
@@ -343,7 +341,7 @@ impl LiveKind {
             crate::session_content::journal::JournalReservation::take(&self.root, native.clone())?;
         admission.check_binding(&directory)?;
         if let Some(record) = observed {
-            if !self.observed_record_ended(&native, record)? {
+            if !self.observed_record_ended(&native, record, true)? {
                 return Err("observed execution ownership is unknown".into());
             }
             record.persist_recovery(&self.root, &admission)?;
@@ -674,7 +672,9 @@ impl crate::Node {
                 agent: record.reference.agent.clone(),
                 native_id: record.reference.native_id.clone(),
             };
-            let ended = self.live.observed_record_ended(&native, &record)?;
+            // This read-only offer may expose "check again" from a previous
+            // successful listing. Execution always refreshes before admission.
+            let ended = self.live.observed_record_ended(&native, &record, false)?;
             let support = self
                 .recovery_launch(&record.title, record.cwd.as_deref(), native.clone(), true)
                 .ok()
@@ -881,13 +881,6 @@ impl crate::Node {
                 agent: record.reference.agent.clone(),
                 native_id: record.reference.native_id.clone(),
             };
-            if !self.live.observed_record_ended(&native, &record)? {
-                return Ok(RecoveryResult::Unknown {
-                    id: id.clone(),
-                    attempt_epoch: supplied.epoch,
-                    reason: "observed-execution-owner-unknown".into(),
-                });
-            }
             if record.adopt_on_open {
                 if let Err(reason) = self
                     .recheck_import_recovery(&native.agent, &native.native_id)
@@ -895,6 +888,13 @@ impl crate::Node {
                 {
                     return Ok(RecoveryResult::Refused { reason });
                 }
+            }
+            if !self.live.observed_record_ended(&native, &record, true)? {
+                return Ok(RecoveryResult::Unknown {
+                    id: id.clone(),
+                    attempt_epoch: supplied.epoch,
+                    reason: "observed-execution-owner-unknown".into(),
+                });
             }
             (
                 self.recovery_launch(&record.title, record.cwd.as_deref(), native, false)?,

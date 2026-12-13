@@ -313,6 +313,40 @@ pub(super) fn executions(
         .collect()
 }
 
+/// A confirmed Khor Journal exit is already positive predecessor evidence.
+/// It still cannot override a current native writer or an incomplete scan.
+pub(super) fn quiescent(root: &Path, agent: &str, snapshot: &Snapshot, id: &str) -> bool {
+    let Some(native) = audited(agent, &snapshot.spec) else {
+        return false;
+    };
+    let Some(home) = Directory::read(&native_home(root, native)) else {
+        return false;
+    };
+    let Some(lifecycle) = lifecycle_stamp(&home.path, native) else {
+        return false;
+    };
+    if let Some(owner) = snapshot.external_owners.get(id) {
+        let Some(row) = snapshot.catalog.sessions.iter().find(|row| row.id == id) else {
+            return false;
+        };
+        if owner.home != home
+            || owner.lifecycle != lifecycle.0
+            || owner.coordination != lifecycle.1
+            || Directory::read(&row.cwd).as_ref() != Some(&owner.workspace)
+        {
+            return false;
+        }
+    }
+    let quiet = match Probe::read(root, native) {
+        Some(Probe::Codex(codex)) => matches!(codex.import_writer_owned(id), Ok(false)),
+        Some(Probe::Claude { registrations, .. }) => !registrations.contains_key(id),
+        None => false,
+    };
+    quiet
+        && Directory::read(&native_home(root, native)).as_ref() == Some(&home)
+        && lifecycle_stamp(&home.path, native).as_ref() == Some(&lifecycle)
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -574,6 +608,33 @@ mod tests {
             .session_recovery_here(node.device(), &id, None)
             .unwrap();
         assert_eq!(offer.action, khor_core::recovery::RecoveryAction::Adopt);
+        let mut stale = snapshot(root.path(), Some(&held));
+        stale.at_ms -= FRESH_MS + 1;
+        save(&node, &stale);
+        assert_eq!(
+            node.session_recovery_here(node.device(), &id, None)
+                .unwrap()
+                .action,
+            khor_core::recovery::RecoveryAction::Adopt,
+            "an admitted stale source must still expose a recheck entry"
+        );
+        assert!(
+            !node
+                .external_import_ended("codex-acp", ID, &spec("codex-acp"), root.path())
+                .unwrap(),
+            "the read-only offer does not authorize stale execution"
+        );
+        let failure = snapshot_path(root.path(), "codex-acp").with_extension("failed.json");
+        std::fs::write(&failure, b"incomplete source failure").unwrap();
+        assert_eq!(
+            node.session_recovery_here(node.device(), &id, None)
+                .unwrap()
+                .action,
+            khor_core::recovery::RecoveryAction::None,
+            "a failed source cannot reuse the older owner for recovery"
+        );
+        std::fs::remove_file(failure).unwrap();
+        save(&node, &snapshot(root.path(), Some(&held)));
         let active = writer(root.path());
         assert_eq!(
             node.session_recovery_here(node.device(), &id, None)
@@ -582,6 +643,65 @@ mod tests {
             khor_core::recovery::RecoveryAction::None
         );
         drop(active);
+    }
+
+    #[test]
+    fn session_import_external_confirmed_journal_exit_does_not_depend_on_old_external_owner_cache()
+    {
+        let root = tempfile::tempdir().unwrap();
+        let held_writer = writer(root.path());
+        drop(held_writer);
+        let mut listed = snapshot(root.path(), None);
+        assert!(listed.external_owners.is_empty());
+        let path = snapshot_path(root.path(), "codex-acp");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, serde_json::to_vec(&listed).unwrap()).unwrap();
+        let native = crate::session_content::journal::Identity {
+            home: khor_core::DeviceId([9; 32]),
+            agent: "codex-acp".into(),
+            native_id: ID.into(),
+        };
+        let check = |fresh, journal| {
+            super::super::external_recovery_ended(
+                root.path(),
+                &native,
+                &spec("codex-acp"),
+                root.path(),
+                fresh,
+                journal,
+            )
+            .unwrap()
+        };
+        assert!(
+            !check(true, false),
+            "plain absence is never predecessor evidence"
+        );
+        assert!(
+            check(true, true),
+            "the caller's confirmed Journal exit supplies the predecessor"
+        );
+        assert!(
+            !root.path().join(".khor/identity.key").exists(),
+            "qualification must not initialize a Node"
+        );
+        let active = writer(root.path());
+        assert!(
+            !check(true, true),
+            "a new writer still blocks an ended Journal"
+        );
+        drop(active);
+        listed.at_ms -= FRESH_MS + 1;
+        std::fs::write(&path, serde_json::to_vec(&listed).unwrap()).unwrap();
+        assert!(!check(true, true));
+        assert!(
+            check(false, true),
+            "stale offers can recheck without granting execution"
+        );
+        std::fs::write(path.with_extension("failed.json"), b"failed").unwrap();
+        assert!(
+            !check(false, true),
+            "even offers cannot reuse a failed listing"
+        );
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]

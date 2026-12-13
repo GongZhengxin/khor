@@ -108,6 +108,84 @@ fn read_snapshot(root: &Path, agent: &str, spec: &AgentSpec) -> Result<Option<Sn
     Ok((snapshot.spec == *spec).then_some(snapshot))
 }
 
+fn external_snapshot(
+    root: &Path,
+    agent: &str,
+    spec: &AgentSpec,
+    require_fresh: bool,
+) -> Result<Option<Snapshot>, String> {
+    let failed = snapshot_path(root, agent).with_extension("failed.json");
+    let no_failure = matches!(std::fs::symlink_metadata(failed), Err(error) if error.kind() == std::io::ErrorKind::NotFound);
+    if external_owner::audited(agent, spec).is_none() || !no_failure {
+        return Ok(None);
+    }
+    let Some(snapshot) = read_snapshot(root, agent, spec)? else {
+        return Ok(None);
+    };
+    let now = crate::live::now_ms();
+    if now < snapshot.at_ms
+        || require_fresh && now - snapshot.at_ms > FRESH_MS
+        || !snapshot.catalog.capabilities.list
+    {
+        return Ok(None);
+    }
+    Ok(Some(snapshot))
+}
+
+/// Read only the immutable registration and native evidence at a recovery
+/// boundary. Never initialize a Node, claim a store or create an identity.
+pub(crate) fn external_recovery_ended(
+    root: &Path,
+    native: &crate::session_content::journal::Identity,
+    expected: &AgentSpec,
+    expected_cwd: &Path,
+    require_fresh: bool,
+    journal_ended: bool,
+) -> Result<bool, String> {
+    let registry = khor_sync::store::read_snapshot::<khor_sync::agents::AgentDoc>(
+        &khor_sync::agents::agents_dir(root),
+        0,
+    )?;
+    let current = registry
+        .get(&native.agent)
+        .or_else(|| crate::agent_registry::builtin(&native.agent).and_then(|agent| agent.spec()));
+    if current.as_ref() != Some(expected) {
+        return Ok(false);
+    }
+    let Some(snapshot) = external_snapshot(root, &native.agent, expected, require_fresh)? else {
+        return Ok(false);
+    };
+    let Some(row) = snapshot
+        .catalog
+        .sessions
+        .iter()
+        .find(|row| row.id == native.native_id && row.archived == Some(false))
+    else {
+        return Ok(false);
+    };
+    let Ok(cwd) = expected_cwd.canonicalize() else {
+        return Ok(false);
+    };
+    if Some(cwd) != row.cwd.canonicalize().ok()
+        || !(snapshot.catalog.capabilities.resume || snapshot.catalog.capabilities.load)
+    {
+        return Ok(false);
+    }
+    if journal_ended {
+        Ok(external_owner::quiescent(
+            root,
+            &native.agent,
+            &snapshot,
+            &native.native_id,
+        ))
+    } else {
+        Ok(
+            external_owner::executions(root, &native.agent, &snapshot).get(&native.native_id)
+                == Some(&RecoveryExecution::Ended),
+        )
+    }
+}
+
 /// Missing lifecycle evidence is never interpreted as a free execution slot.
 fn intent(
     caps: &khor_acp::CatalogCapabilities,
@@ -253,24 +331,15 @@ impl Node {
         agent: &str,
     ) -> Result<std::collections::BTreeMap<String, RecoveryExecution>, String> {
         let spec = self.agent_or_refuse(agent)?;
-        let failed = snapshot_path(self.root(), agent).with_extension("failed.json");
-        let no_failure = matches!(std::fs::symlink_metadata(failed), Err(error) if error.kind() == std::io::ErrorKind::NotFound);
-        if external_owner::audited(agent, &spec).is_none() || !no_failure {
-            return Ok(Default::default());
-        }
-        let Some(snapshot) = read_snapshot(self.root(), agent, &spec)? else {
+        let Some(snapshot) = external_snapshot(self.root(), agent, &spec, true)? else {
             return Ok(Default::default());
         };
-        let now = crate::live::now_ms();
-        if now < snapshot.at_ms
-            || now - snapshot.at_ms > FRESH_MS
-            || !snapshot.catalog.capabilities.list
-            || snapshot.external_owners.is_empty()
-        {
+        if snapshot.external_owners.is_empty() {
             return Ok(Default::default());
         }
         Ok(external_owner::executions(self.root(), agent, &snapshot))
     }
+    #[cfg(test)]
     pub(crate) fn external_import_ended(
         &self,
         agent: &str,
@@ -278,30 +347,16 @@ impl Node {
         expected: &AgentSpec,
         expected_cwd: &Path,
     ) -> Result<bool, String> {
-        if self.agent_or_refuse(agent)? != *expected {
-            return Ok(false);
-        }
-        let Some(snapshot) = read_snapshot(self.root(), agent, expected)? else {
-            return Ok(false);
-        };
-        let Some(row) = snapshot
-            .catalog
-            .sessions
-            .iter()
-            .find(|row| row.id == native)
-        else {
-            return Ok(false);
-        };
-        let Ok(expected_cwd) = expected_cwd.canonicalize() else {
-            return Ok(false);
-        };
-        if Some(expected_cwd) != row.cwd.canonicalize().ok() {
-            return Ok(false);
-        }
         let identity = self.import_identity(agent, native);
         Ok(self.live.external_recovery_unblocked(&identity)?
-            && self.external_import_executions(agent)?.get(native)
-                == Some(&RecoveryExecution::Ended))
+            && external_recovery_ended(
+                self.root(),
+                &identity,
+                expected,
+                expected_cwd,
+                true,
+                false,
+            )?)
     }
 
     fn import_catalog_here(&self) -> Result<ImportCatalog, String> {
