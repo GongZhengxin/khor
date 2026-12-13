@@ -453,7 +453,10 @@ impl Procs {
 
         let wanted: Vec<Pid> = by_pid
             .iter()
-            .filter(|(_, p)| process_name_matches(&p.name, codex::PROCESS_NAME))
+            .filter(|(_, p)| {
+                process_name_matches(&p.name, codex::PROCESS_NAME)
+                    || process_name_matches(&p.name, "claude")
+            })
             .map(|(pid, _)| Pid::from_u32(*pid))
             .collect();
         let suspended = sys
@@ -646,6 +649,93 @@ pub(crate) fn process_name_matches(actual: &str, wanted: &str) -> bool {
         || actual.rsplit_once('.').is_some_and(|(base, extension)| {
             extension.eq_ignore_ascii_case("exe") && base.eq_ignore_ascii_case(wanted)
         })
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+mod process_details_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::process::{Child, Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    struct OwnedWorker(Child);
+    impl Drop for OwnedWorker {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[test]
+    fn claude_candidates_receive_real_process_details_before_ownership_qualification() {
+        let root = tempfile::tempdir().unwrap();
+        let executable = root.path().join("claude");
+        // Copy this test binary under the exact native candidate name. This
+        // exercises the real sysinfo selection and cwd pass, without launching
+        // a vendor, account, shell or model. A prefilled Procs::of fixture hid
+        // the production bug by supplying a cwd that snapshot never read.
+        std::fs::copy(std::env::current_exe().unwrap(), &executable).unwrap();
+        let ready = root.path().join("ready");
+        let mut worker = OwnedWorker(
+            Command::new(&executable)
+                .args([
+                    "--exact",
+                    "adaptor::process_details_tests::native_process_details_worker",
+                    "--ignored",
+                ])
+                .env("KHOR_PROCESS_DETAILS_READY", &ready)
+                .current_dir(root.path())
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .unwrap(),
+        );
+        let until = Instant::now() + Duration::from_secs(10);
+        while !ready.exists() {
+            assert!(
+                worker.0.try_wait().unwrap().is_none(),
+                "owned worker exited before readiness"
+            );
+            assert!(
+                Instant::now() < until,
+                "owned process-details worker timed out"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let procs = Procs::snapshot();
+        let candidate = procs
+            .get(worker.0.id())
+            .expect("the owned candidate is visible");
+        assert!(process_name_matches(&candidate.name, "claude"));
+        assert!(candidate.started_ms > 0);
+        assert_eq!(
+            candidate
+                .cwd
+                .as_ref()
+                .and_then(|cwd| cwd.canonicalize().ok()),
+            Some(root.path().canonicalize().unwrap()),
+            "native ownership requires an OS-read cwd"
+        );
+        assert!(
+            procs
+                .command(worker.0.id())
+                .is_some_and(|args| !args.is_empty())
+        );
+        worker.0.stdin.take().unwrap().write_all(b"done").unwrap();
+        assert!(worker.0.wait().unwrap().success());
+    }
+
+    #[test]
+    #[ignore = "owned native process-details worker, never a vendor process"]
+    fn native_process_details_worker() {
+        let ready =
+            std::path::PathBuf::from(std::env::var_os("KHOR_PROCESS_DETAILS_READY").unwrap());
+        std::fs::write(ready, b"ready").unwrap();
+        let mut release = [0; 4];
+        std::io::stdin().lock().read_exact(&mut release).unwrap();
+        assert_eq!(&release, b"done");
+    }
 }
 
 // ── the set of adaptors this build knows ────────────────────
