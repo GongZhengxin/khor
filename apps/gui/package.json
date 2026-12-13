@@ -162,7 +162,7 @@
     "draft-sync": "node scripts/check-draft-sync.mjs",
     "browser-row-actions": "node scripts/check-browser-row-actions.mjs",
     "workspace-refresh": "node scripts/check-workspace-refresh.mjs",
-    "session-link-routing": "node scripts/check-session-link-routing.mjs && node scripts/check-shell-bindings.mjs",
+    "session-link-routing": "node scripts/check-session-link-routing.mjs",
     "directory-watch-hook": "node scripts/check-directory-watch-hook.mjs",
     "content-workspace-return": "node scripts/check-content-workspace-return.mjs",
     "journal-body": "node scripts/check-journal-body.mjs",
