@@ -327,7 +327,12 @@ fn claude_executable(found: String) -> String {
         .is_some_and(|name| name.eq_ignore_ascii_case("claude.cmd"))
         && let Some(dir) = path.parent()
     {
-        let exe = dir.join("node_modules/@anthropic-ai/claude-code/bin/claude.exe");
+        let exe = dir
+            .join("node_modules")
+            .join("@anthropic-ai")
+            .join("claude-code")
+            .join("bin")
+            .join("claude.exe");
         if exe.is_file() {
             return exe.display().to_string();
         }
