@@ -775,32 +775,17 @@ jobs:
           if-no-files-found: warn
 
   quality-gate:
-    name: Quality gate
+    name: ${{ (inputs.suite == '' || inputs.suite == 'all') && (inputs.interaction_scope == '' || inputs.interaction_scope == 'all') && 'Quality gate' || 'Focused quality checks' }}
     needs: [session-execution, dsh-integration, runtime-store, session-attention-unit, frontend, developer-lab, scripts, mac-icon, mac-updates, ios-native-ui, ios-terminal-keyboard, agent, node-native, ssh-install-native, scroll-browser, gui, windows-agent-process]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Require every selected quality check and every full-suite dependency
         env:
           RESULTS: ${{ toJSON(needs) }}
           SUITE: ${{ inputs.suite }}
           REUSE_FRONTEND: ${{ inputs.reuse_frontend }}
-        run: |
-          python3 - <<'PY'
-          import json, os
-          results = {name: value['result'] for name, value in json.loads(os.environ['RESULTS']).items()}
-          full = os.environ['SUITE'] in ('', 'all')
-          allowed_skips = {'dsh-integration'}
-          if not full:
-              raise SystemExit('Focused suites are diagnostic; rerun suite=all for Quality gate')
-          if os.environ['REUSE_FRONTEND'] == 'true':
-              allowed_skips.update(('frontend', 'session-attention-unit'))
-          failed = {name: result for name, result in results.items()
-                    if result != 'success' and not (result == 'skipped' and name in allowed_skips)}
-          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream:
-              stream.write('Scope: ' + ('complete' if full else os.environ['SUITE']) + '\n\n')
-              stream.write('\n'.join(f'- {name}: {result}' for name, result in results.items()) + '\n')
-          if failed:
-              raise SystemExit('Quality dependencies did not pass: ' + json.dumps(failed))
-          PY
+          INTERACTION_SCOPE: ${{ inputs.interaction_scope }}
+        run: python3 scripts/quality_gate.py
