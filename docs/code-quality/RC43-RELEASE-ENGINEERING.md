@@ -10,7 +10,7 @@ Run Quality on the PR, then independently dispatch desktop preflight at the exac
 gh workflow run release.yml --repo colehank/khor --ref <candidate-branch> -f scope=desktop -f signed=false
 ```
 
-`scope=desktop` is accepted only for manual dispatch. It builds one frontend and one agent runtime per target, then builds and installs macOS arm64/x86_64 PKG, Linux x86_64/aarch64 DEB and Windows x86_64 MSI packages on isolated hosted runners. Existing installer checks and artifact receipts remain in place. It omits the separate CLI-only matrix, duplicate Quality, iOS archive, Apple submission/notarization and publication. It rejects `signed=true` before building. Tags always execute the full original release graph, including Quality, signing, notarization, ten product artifacts and distribution. Do not use a tag for preflight.
+`scope=desktop` is accepted only for manual dispatch on a branch ref; using a tag ref is rejected before release identity resolution. It builds one frontend and one agent runtime per target, then builds and installs macOS arm64/x86_64 PKG, Linux x86_64/aarch64 DEB and Windows x86_64 MSI packages on isolated hosted runners. Existing installer checks and artifact receipts remain in place. It omits the separate CLI-only matrix, duplicate Quality, iOS archive, Apple submission/notarization and publication. It rejects `signed=true` before building. Tags always execute the full original release graph, including Quality, signing, notarization, ten product artifacts and distribution. Do not use a tag for preflight.
 
 Download for offline acceptance, preserving the source run and receipt:
 

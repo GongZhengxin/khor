@@ -1,6 +1,9 @@
 """Guard the release dependency paths that permit independent target progress."""
 from pathlib import Path
 import re
+import os
+import subprocess
+import textwrap
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2] / '.github/workflows'
@@ -60,9 +63,24 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn('check-desktop-installer.py', release['desktop'])
         self.assertIn('reuse_agent_runtime: true', release['windows-desktop'])
 
+    def test_unsigned_preflight_guard_accepts_only_an_unsigned_branch(self):
+        prepare = jobs('release.yml')['prepare']
+        block = prepare.split('        run: |\n', 1)[1].split('      - id: intent', 1)[0]
+        command = textwrap.dedent(block)
+        for ref, signed, success in [('refs/heads/candidate', 'false', True),
+                                     ('refs/heads/candidate', 'true', False),
+                                     ('refs/tags/v0.2.0-rc.43', 'false', False)]:
+            with self.subTest(ref=ref, signed=signed):
+                result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', command],
+                                        env={**os.environ, 'GITHUB_REF': ref, 'SIGNED': signed},
+                                        text=True, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+
     def test_desktop_dispatch_never_submits_a_mac_package_or_builds_a_public_candidate(self):
         release = jobs('release.yml')
-        self.assertIn('run: test "$SIGNED" != true', release['prepare'])
+        self.assertIn('test "$SIGNED" != true', release['prepare'])
+        self.assertIn('refs/heads/*)', release['prepare'])
+        self.assertIn('never a release tag', release['prepare'])
         for name in ('quality', 'native', 'ios', 'candidate'):
             self.assertIn("github.event_name != 'workflow_dispatch' || inputs.scope != 'desktop'", release[name])
         for name in ('mac-arm64', 'mac-x86_64'):

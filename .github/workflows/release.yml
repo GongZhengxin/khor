@@ -36,7 +36,12 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.scope == 'desktop'
         env:
           SIGNED: ${{ inputs.signed }}
-        run: test "$SIGNED" != true
+        run: |
+          test "$SIGNED" != true
+          case "$GITHUB_REF" in
+            refs/heads/*) ;;
+            *) echo 'Desktop preflight requires a branch ref, never a release tag' >&2; exit 1 ;;
+          esac
       - id: intent
         env:
           GH_TOKEN: ${{ github.token }}
