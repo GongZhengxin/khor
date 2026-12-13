@@ -35,6 +35,7 @@ final class KeyboardProbe: UIResponder, UIApplicationDelegate, WKNavigationDeleg
     var window: UIWindow?
     private var commandTimer: Timer?
     private var lastCommand = 0
+    private var committed = false
     private let keyboardLaunch = UUID().uuidString
     private var keyboardSequence = 0
     private var keyboardObservers: [NSObjectProtocol] = []
@@ -122,6 +123,33 @@ final class KeyboardProbe: UIResponder, UIApplicationDelegate, WKNavigationDeleg
         for observer in keyboardObservers { NotificationCenter.default.removeObserver(observer) }
     }
 
+    // Waiting for isLoading to turn false also waits for every unrelated
+    // subresource. Observe the committed document instead. The host still
+    // requires the real terminal prompt before it can attempt any input.
+    private func recordNavigation(_ web: WKWebView, _ stage: String) {
+        let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let state: [String: Any] = ["stage": stage, "path": web.url?.path ?? "",
+                                   "progress": web.estimatedProgress, "loading": web.isLoading,
+                                   "serial": lastCommand, "launch": keyboardLaunch]
+        if let data = try? JSONSerialization.data(withJSONObject: state) {
+            try? data.write(to: directory.appendingPathComponent("keyboard-navigation.json"), options: .atomic)
+        }
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        committed = false
+        recordNavigation(webView, "provisional")
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        committed = true
+        recordNavigation(webView, "committed")
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        recordNavigation(webView, "finished")
+    }
+
     private func recordWebFailure(_ web: WKWebView, _ message: String) {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let value: [String: Any] = ["error": message, "url": web.url?.absoluteString ?? "", "loading": web.isLoading]
@@ -143,13 +171,14 @@ final class KeyboardProbe: UIResponder, UIApplicationDelegate, WKNavigationDeleg
     }
 
     private func observe(_ web: WKWebView, in directory: URL) {
-        guard !web.isLoading,
+        guard committed,
               let data = try? Data(contentsOf: directory.appendingPathComponent("keyboard-command.json")),
               let command = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let serial = command["serial"] as? Int, serial > lastCommand,
               let script = command["script"] as? String
         else { return }
         lastCommand = serial
+        if serial == 1 { recordNavigation(web, "first-observation") }
         Task { @MainActor in
             var reply: [String: Any] = ["serial": serial]
             do {

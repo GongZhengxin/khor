@@ -467,9 +467,7 @@ def terminal_keyboard_check(command, documents, simulator, report, *, paste_text
         with suppress(ValueError):
             samples['touch_events'] = evaluate('return window.__keyboardTouchTrace ?? [];', timeout=3)
         (report / 'terminal-keyboard-samples.json').write_text(json.dumps(samples, indent=2))
-        diagnostic = documents / 'keyboard-webview.json'
-        if diagnostic.is_file():
-            (report / diagnostic.name).write_bytes(diagnostic.read_bytes())
-        keyboard = documents / 'keyboard-native.json'
-        if keyboard.is_file():
-            (report / keyboard.name).write_bytes(keyboard.read_bytes())
+        for name in ('keyboard-webview.json', 'keyboard-navigation.json', 'keyboard-native.json'):
+            diagnostic = documents / name
+            if diagnostic.is_file():
+                (report / name).write_bytes(diagnostic.read_bytes())

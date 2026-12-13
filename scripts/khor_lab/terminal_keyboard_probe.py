@@ -23,6 +23,17 @@ CLIPBOARD_SOURCE = IDENTIFIER + '.clipboard'
 CLIPBOARD_TEXT = 'khor 剪贴板测试'
 
 
+class KeyboardLabHandler(Handler):
+    # Lab sends Content-Length on all responses. Reuse WebKit's small
+    # connection pool instead of reopening a socket for every split chunk.
+    protocol_version = 'HTTP/1.1'
+
+    def log_request(self, code='-', size='-'):
+        path = self.path.split('?', 1)[0]
+        if path == '/app/' or path == '/lab/runtime' or str(code) != '200':
+            print('Keyboard Lab', self.command, path, code, flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('bundle', type=Path)
@@ -74,7 +85,7 @@ def main():
     subprocess.run(['codesign','--force','--sign','-',str(app)], timeout=30, check=True)
     simulator = args.simulator or dedicated_simulator()
     installed = []
-    with ThreadingHTTPServer(('127.0.0.1', 23928), Handler) as server:
+    with ThreadingHTTPServer(('127.0.0.1', 23928), KeyboardLabHandler) as server:
         server.lab = lab
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
