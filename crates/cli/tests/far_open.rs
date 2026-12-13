@@ -210,8 +210,14 @@ async fn a_conversation_is_born_on_the_machine_the_wizard_named_and_spoken_to_fr
     );
 
     // The control: a name alpha never registered is refused *by alpha*,
-    // in its registry's own words, including the shipped DSH launch —
-    // not opened on some default.
+    // with alpha's full registry, including installed ACP agents. Both
+    // processes inherit this machine's PATH, which differs between CI jobs.
+    let names: Vec<_> = a.agents().unwrap().into_iter().map(|(id, _)| id).collect();
+    assert!(names.iter().any(|id| id == "dsh"));
+    let expected = khor_catalog::msg::no_such_agent(
+        "nobody-here",
+        names.join(khor_catalog::cli::name_separator()),
+    );
     let refused = timeout(
         Duration::from_secs(30),
         b.open_agent_on(
@@ -227,7 +233,7 @@ async fn a_conversation_is_born_on_the_machine_the_wizard_named_and_spoken_to_fr
     .expect("the refusal must not hang");
     assert_eq!(
         refused.as_ref().err(),
-        Some(&khor_catalog::msg::no_such_agent("nobody-here", "dsh")),
+        Some(&expected),
         "an unregistered name must come back as alpha's own refusal: {refused:?}"
     );
 
