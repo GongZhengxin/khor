@@ -24,3 +24,9 @@ Before upgrading Glisse, compare the component and spring against upstream again
 The exit phase retains the last filtered candidate rows until the upstream spring finishes. Committing a value resets the field query, but must not expand the departing surface back to the full catalog. Stable option IDs use item values across caller rerenders. `quota-register-ui` exercises the filtered provider exit and immediate Menu-to-Combobox focus transition.
 
 `embedded` is the single-line field mode for an existing address capsule. It keeps the same native input ref, events, ARIA relation, completions and menu controller, but does not mount a second SDK Input/Glass surface. The parent owns material and height; the portaled menu still owns its SDK Glass. PathField's inPill and the corresponding machine selector use this mode. Standalone fields retain the default SDK Input. `embedded-path-ui` checks both materials and interactions in the actual App; `content-path-combobox` retains the isolated candidate ownership check.
+
+## Context menu long press
+
+With Glisse 1.0.2 a long press can end on the menu portal. Its trigger then swallows the next deliberate tap on the same row for up to 1.5 seconds. The shared Vite configuration clears that stale guard at the next primary pointer down. This in-memory change is restricted to the SHA-256 of the pinned ESM entry and leaves the installed package and renderer untouched.
+
+When upgrading, retest a real touch hold, copy, and immediate tap of the original session and workspace rows with the Lab `menu-activation` check. Remove the transform and its optimizer exclusion when upstream handles both the release and the new press.

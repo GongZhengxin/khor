@@ -19,9 +19,20 @@ export async function checkMenuActivation(browser,{port,report,engine}){
       const row=page.locator('[data-row-menu-trigger]:not([inert], [inert] *):visible').first();await row.waitFor();
       const before=await page.evaluate(()=>localStorage.getItem('khor.sessions.tabs'));
       const expected=scene==='list'?await row.evaluate(node=>node.closest('[data-side-row]').getAttribute('data-side-row')):null;
-      await row.click({button:'right'});
-      const menu=page.locator('[data-row-menu][data-phase=open]:visible');await menu.waitFor();
-      await page.waitForFunction(()=>[...document.querySelectorAll('[data-row-menu][data-phase=open]')].some(node=>getComputedStyle(node.querySelector('.lg-menu-surface')).opacity==='1'));
+      const menu=page.locator('[data-row-menu][data-phase=open]:visible');
+      if(mobile&&engine==='chromium'){
+        const touch=await context.newCDPSession(page);
+        const box=await row.boundingBox();assert(box);
+        try{
+          await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x+box.width/2,y:box.y+box.height/2}]});
+          await menu.waitFor();
+        }finally{
+          await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+          await touch.detach();
+        }
+      }else await row.click({button:'right'});
+      await menu.waitFor();
+      await page.waitForFunction(()=>[...document.querySelectorAll('[data-row-menu][data-phase=open]')].some(node=>getComputedStyle(node.querySelector('.lg-menu-surface')).opacity==='1'&&getComputedStyle(node.querySelector('.lg-menu-content')).clipPath==='none'));
       const item=menu.locator(`[data-menu-item=${scene==='list'?'copy-id':'copy-path'}]`);
       if(input==='touch')await item.tap();else if(input==='mouse')await item.click();else await item.press('Enter');
       await page.waitForFunction(()=>window.__menuCopies.length===1);await menu.waitFor({state:'hidden'});

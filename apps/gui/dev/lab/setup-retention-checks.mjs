@@ -18,23 +18,26 @@ function selectionState(node){
  * physical iPhone gesture/compositing acceptance remains separate. */
 export async function checkSetupRetention(browser,{port,report,engine,safeTop=0}){
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
-  const page=await context.newPage(),errors=[],calls=[];page.setDefaultTimeout(12000);
+  const page=await context.newPage(),errors=[];page.setDefaultTimeout(12000);
   page.on('pageerror',error=>errors.push(String(error.stack??error)));
-  page.on('request',request=>{
-    if(!/\/(agent_fleet|session_import)$/.test(new URL(request.url()).pathname))return;
-    const body=request.postDataJSON();if(body?.action?.kind==='preview')return;
-    calls.push(body);
-  });
+  const calls=()=>page.evaluate(()=>window.__retentionCalls);
   const evidence={inputMode:engine==='chromium'?'chromium-cdp-touch':'webkit-handler-event'};
   const cdp=engine==='chromium'?await context.newCDPSession(page):null;
   try{
     const environment={platform:'ios',theme:'dark',material:'solid',opacity:100,background:'dark',keyboard:0,safeTop,safeBottom:34};
     await page.goto(`http://127.0.0.1:${port}/app/?scene=list&data=fixture&machines=3&environment=${encodeURIComponent(JSON.stringify(environment))}`);
+    // Lab installs its own in-page transport asynchronously. Attach after
+    // the real sidebar mounts and count actual calls at that boundary.
+    await page.locator('[data-pane-new]:visible').first().waitFor();
     await page.evaluate(()=>{
-      const fetchOriginal=window.fetch;
+      const fetchOriginal=window.fetch.bind(window);
+      window.__retentionCalls=0;
       window.fetch=async(input,init)=>{
-        const request=new Request(input,init);if(!new URL(request.url).pathname.endsWith('/session_import'))return fetchOriginal(input,init);
+        const request=new Request(input,init),url=new URL(request.url);
+        if(url.pathname.endsWith('/agent_fleet'))window.__retentionCalls++;
+        if(!url.pathname.endsWith('/session_import'))return fetchOriginal(input,init);
         const action=(await request.clone().json()).action;
+        if(action.kind!=='preview')window.__retentionCalls++;
         const response=await fetchOriginal(input,init);if(!['read','refresh'].includes(action.kind)||!response.ok)return response;
         const reply=await response.clone().json(),base=reply.kind==='catalog'&&reply.value.rows.find(row=>row.native_id==='original-b');
         if(!base)return response;
@@ -42,6 +45,10 @@ export async function checkSetupRetention(browser,{port,report,engine,safeTop=0}
         return new Response(JSON.stringify(reply),{headers:{'Content-Type':'application/json'}});
       };
     });
+    // A focused app also scans all machines once on startup. Let that
+    // independent scan run before measuring the lifetime of the sidebar.
+    await page.waitForFunction(()=>!document.hasFocus()||window.__retentionCalls>0);
+    const startupCalls=await calls();
     await page.locator('[data-pane-new]:visible').first().click();await page.locator('[data-new-item="import"]').click();
     const header=page.locator('[data-import-header]:visible'),list=page.locator('[data-import-sidebar]');
     await list.locator('[data-import-row]').first().waitFor();
@@ -67,12 +74,13 @@ export async function checkSetupRetention(browser,{port,report,engine,safeTop=0}
       return {top:port.scrollTop,height:port.clientHeight,range:port.scrollHeight-port.clientHeight,headTop:head.top,headHeight:head.height};
     });
     evidence.position=await position();assert(evidence.position.top>0,'The retained fixture must have a real nonzero reading position');
-    const beforeCalls=calls.length;
+    const beforeCalls=await calls();assert(beforeCalls>startupCalls,'The retained discovery counter must be live');
+    evidence.calls=beforeCalls;
     evidence.before=await header.evaluate(selectionState);
     await page.keyboard.press('Enter');await page.locator('[data-import-preview]:visible').waitFor();
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     assert.equal(await page.locator('[data-import-sidebar]').count(),1,'Import preview must retain exactly one discovery owner, including its gesture destination');
-    assert.equal(calls.length,beforeCalls,'Opening a preview must not mount another discovery request loop');
+    assert.equal(await calls(),beforeCalls,'Opening a preview must not mount another discovery request loop');
     assert.deepEqual(await position(),evidence.position,'Preview parking retains header, safe-area and viewport geometry');
     let origin;
     const frame=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
@@ -110,7 +118,7 @@ export async function checkSetupRetention(browser,{port,report,engine,safeTop=0}
     await page.locator('[data-import-header]:visible').waitFor();
     assert(await page.evaluate(()=>document.querySelector('[data-import-sidebar]')===window.__retainedImport),'The committed gesture restores the same mounted owner');
     assert.deepEqual(await header.evaluate(selectionState),evidence.before);
-    assert.equal(calls.length,beforeCalls,'Returning never starts another discovery mount');
+    assert.equal(await calls(),beforeCalls,'Returning never starts another discovery mount');
     assert.deepEqual(await position(),evidence.position,'The completed gesture keeps the same reading position and safe-area geometry');
   }catch(error){errors.push(String(error.stack??error));await page.screenshot({path:path.join(report,`setup-retention-${engine}-${safeTop}-failure.png`)}).catch(()=>{});}
   finally{await cdp?.detach();await context.close();}

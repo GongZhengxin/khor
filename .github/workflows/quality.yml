@@ -129,6 +129,7 @@ jobs:
           FACE_ONLY=scan PAIRING_BUNDLE=dist PAIRING_WEBKIT=1 FACE_PORT=1459 npm run face
           node dev/lab/check-app.mjs
           LAB_CHECKS=session-import LAB_REPORT="$LAB_REPORT/session-import" node dev/lab/check-app.mjs
+          LAB_CHECKS=menu-activation LAB_REPORT="$LAB_REPORT/menu-activation" node dev/lab/check-app.mjs
           LAB_CHECKS=session-attention LAB_REPORT="$LAB_REPORT/session-attention" node dev/lab/check-app.mjs
           LAB_CHECKS=office-preview LAB_REPORT="$LAB_REPORT/office-preview" node dev/lab/check-app.mjs
           node dev/lab/check-hot.mjs
