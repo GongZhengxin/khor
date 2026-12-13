@@ -34,6 +34,7 @@ const NAME: &str = "shift_enter_reaches_a_pane_program_that_asked_for_extended_k
 
 /// How the re-exec'd host learns which root it serves.
 const ROOT_ENV: &str = "KHOR_TEST_TMUX_EXTKEYS_ROOT";
+const READY: &str = "KHOR_EXTKEYS_READY";
 
 fn main() {
     khor_node::runtime_image::process_entry();
@@ -87,9 +88,17 @@ impl Server {
             .arg("/dev/null")
             .args(args)
             .stdin(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .output()
             .expect("tmux runs");
+        if !out.status.success() && args.first().copied() != Some("kill-server") {
+            eprintln!(
+                "private tmux {:?} failed with {}: {}",
+                args,
+                out.status,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
         String::from_utf8_lossy(&out.stdout).trim().to_owned()
     }
 }
@@ -149,7 +158,7 @@ fn attach_and_check(root: &Path, vendors: &Path) {
     // The pane program: asks for modifyOtherKeys level 2, as Claude Code
     // does at its start, then writes every byte it reads.
     let program = format!(
-        "printf '\\033[>4;2m'; stty raw -echo; exec cat > '{}'",
+        "stty raw -echo; printf '\\033[>4;2m{READY}'; exec cat > '{}'",
         log.display()
     );
     // `extended-keys` on before the pane exists, in the same command: a
@@ -182,9 +191,23 @@ fn attach_and_check(root: &Path, vendors: &Path) {
         println!("test {NAME} ... skipped: this tmux is older than 3.2 (no -T)");
         return;
     }
-    until("the pane to ask for extended keys", || {
-        s.tmux(&["display-message", "-p", "-t", "work", "#{pane_key_mode}"]) == "Ext 2"
+    // tmux 3.4 has no pane_key_mode format: it expands to an empty
+    // string, so waiting for "Ext 2" can never finish there. The visible
+    // marker follows the mode request in the same PTY byte stream;
+    // capture-pane seeing it proves tmux parsed the request first. The
+    // actual outer negotiation and exact modified/plain key bytes are
+    // still checked below, independently of this startup barrier.
+    until("the pane's extended-key request readiness marker", || {
+        s.tmux(&["capture-pane", "-p", "-t", "work"])
+            .contains(READY)
     });
+    // Preserve the additional mode assertion on tmux versions exposing
+    // it, without mistaking an unsupported diagnostic for unread input.
+    let mode = s.tmux(&["display-message", "-p", "-t", "work", "#{pane_key_mode}"]);
+    assert!(
+        mode.is_empty() || mode == "Ext 2",
+        "the ready pane requested extended keys: {mode:?}"
+    );
 
     let id = tmux
         .sweep(&Procs::snapshot())

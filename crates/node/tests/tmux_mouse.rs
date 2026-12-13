@@ -87,9 +87,17 @@ impl Server {
             .arg("/dev/null")
             .args(args)
             .stdin(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .output()
             .expect("tmux runs");
+        if !out.status.success() && args.first().copied() != Some("kill-server") {
+            eprintln!(
+                "private tmux {:?} failed with {}: {}",
+                args,
+                out.status,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
         String::from_utf8_lossy(&out.stdout).trim().to_owned()
     }
 
