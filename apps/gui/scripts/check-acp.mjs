@@ -836,7 +836,7 @@ try {
     door = "import",
   }) => {
     const ctx = await browser.newContext({
-      viewport: { width, height: 900 },
+      viewport: { width: WIDE, height: 900 },
       colorScheme: "dark",
       reducedMotion: "no-preference",
       deviceScaleFactor: 1,
