@@ -1,4 +1,5 @@
 import {routeCanonicalChat} from './fixtures/canonical-chat-routes.mjs';
+import {authenticationRetryFixture,checkAuthenticationRetry} from './fixtures/authentication-retry.mjs';
 // The ACP-surface gate: what the conversation face draws from the
 // *protocol's* frames, as opposed to from its own text.
 //
@@ -389,10 +390,10 @@ try {
     };
   };
 
-  const look = async ({ scheme, motion, frames: override, paste = false, openTools = false, send = false, startup = false }) => {
+  const look = async ({ scheme, motion, frames: override, paste = false, openTools = false, send = false, startup = false, authentication = false, width = WIDE }) => {
     const feed = override ?? frames;
     const ctx = await browser.newContext({
-      viewport: { width: WIDE, height: 900 },
+      viewport: { width, height: 900 },
       colorScheme: scheme,
       reducedMotion: motion,
       deviceScaleFactor: 1,
@@ -423,12 +424,19 @@ try {
     // frame carrying the file are different facts, and the first is
     // satisfied by a send path that drops the second.
     const sent = [];
+    const auth=authentication?authenticationRetryFixture('gui/acp-gate'):null;
+    if(auth)await page.route("**/chat_control", async route => {
+      const args=route.request().postDataJSON();
+      assert.equal(args.lease,admittedLease,'authentication uses the actual claimed attachment');
+      await route.fulfill({contentType:'application/json',body:JSON.stringify(auth.control(args))});
+    });
     await page.route("**/chat_say", (r) => {
       try {
         sent.push(JSON.parse(r.request().postData() ?? "{}"));
       } catch {
         sent.push(null);
       }
+      if(auth)auth.say(sent.at(-1));
       r.fulfill({ contentType: "application/json", body: "null" });
     });
     let served = false, admittedLease;
@@ -446,6 +454,7 @@ try {
       uploads.push({name, path, bytes: bytes.length});
     });
     await routeCanonicalChat(page, {ids: ['gui/acp-gate'], onOpen: (_id, lease) => {admittedLease = lease;}, takeFrames: () => {
+      if(auth)return auth.takeFrames();
       if (served) return [];served = true;return feed;
     }});
     await page.goto(`http://localhost:${PORT}/?bridge=${PORT}`, { waitUntil: "load" });
@@ -507,8 +516,9 @@ try {
         page.locator("[data-chat-send]:not([inert], [inert] *)").click(),
       ]);
     }
+    const authenticated=auth?await checkAuthenticationRetry(page,auth):null;
     await ctx.close();
-    return { ...out, errs, scheme, motion, sent, uploads };
+    return { ...out, errs, scheme, motion, sent, uploads, authenticated };
   };
 
   const WANT = ["completed", "failed", "in_progress"];
@@ -532,7 +542,12 @@ try {
     if (legacy) assert.deepEqual(m.sent.map(body => body?.text), ["看看这个"], "send the first message exactly once");
   }
 
-  console.log("PASS empty conversation, legacy login options, first send and captured history");
+  for(const width of [WIDE,390]) {
+    const result=await look({scheme:"dark",motion:"reduce",frames:[],startup:true,authentication:true,width});
+    assert.deepEqual(result.errs,[]);assert.equal(result.authenticated.attempts,2);assert.equal(result.authenticated.sends,1);
+    assert.equal(result.authenticated.session,'gui/acp-gate');
+  }
+  console.log("PASS empty conversation, legacy login options, explicit auth refusal with retained draft, sign-in retry and same-session canonical send");
   if (process.argv.includes("--startup-only")) return;
 
   // ── the mode marker ──────────────────────────────────────────────
@@ -821,7 +836,7 @@ try {
     door = "import",
   }) => {
     const ctx = await browser.newContext({
-      viewport: { width: WIDE, height: 900 },
+      viewport: { width, height: 900 },
       colorScheme: "dark",
       reducedMotion: "no-preference",
       deviceScaleFactor: 1,

@@ -1090,3 +1090,5 @@ This check is part of the normal Quality GUI interaction group. The native deskt
 `check-session-link-routing.mjs` now executes the production SessionLinkScope and composer-handoff events rather than matching the removed App.sessionHome callback. Its nine checks preserve exact file/URL/line and session identity, ShowFile source-machine ownership, independent workspace/retained scopes and current-directory ownership; `--drop-session` is an in-memory negative control that must fail. It also runs under frontend-async-lifecycle. TypeScript is the existing GUI devDependency; native navigation remains separately verified.
 
 `npm run acp-independent -- <private-manifest.json> inspect` 检查隔离智能体的 ACP 握手和会话列表。用 `preview` 验证只读回放。`continue` 仅适用于已获授权且已确认原宿主退出的可丢弃会话，会实际发送请求。此项须单独执行，凭据、历史和结果保存在私有目录。完整步骤见 [ACP 验收说明](../../code-quality/RC43-ACP-ACCEPTANCE.md)。
+
+`npm run acp -- --startup-only` 与完整的 `npm run acp` 在 1482 和 390 像素宽度运行完整应用。空白会话只有认证方式声明时，不显示启动记录、登录失败或原始消息导出。明确认证失败时保留原草稿、显示错误且不发送消息。重试登录成功后清除错误，在同一会话发送一次并核对历史。测试使用模拟传输回执，厂商账号登录单独验收。
