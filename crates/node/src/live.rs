@@ -1326,7 +1326,10 @@ impl LiveKind {
         if current.input_owners.contains(id) {
             return Ok(());
         }
-        if current.rows.iter().any(|row| row.id == *id) {
+        if let Some(row) = current.rows.iter().find(|row| row.id == *id) {
+            if row.dead {
+                return Err(msg::session_over(&id.0));
+            }
             return Err(
                 "This agent runs outside Khor; import it for observation or resume explicitly"
                     .into(),
@@ -8429,6 +8432,11 @@ mod tests {
         let dir = k.dir_of(&id).unwrap();
         let ended = k.ended(&id).expect("dead");
         assert_eq!(ended.ending, Ending::HostGone);
+        assert_eq!(
+            k.require_input_owner(&id).unwrap_err(),
+            msg::session_over(&id.0),
+            "a late attach to our ended terminal is not a foreign agent"
+        );
         assert!(
             ended.screen.is_none() && ended.recent.is_empty(),
             "nothing left: nothing shown"
