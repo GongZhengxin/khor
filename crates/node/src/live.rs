@@ -30,7 +30,7 @@ use khor_core::{DeviceId, Kind, Millis, Session, SessionId, State, StateStamp};
 use crate::adaptor::Discovery;
 
 mod activity;
-mod proc_identity;
+pub(crate) mod proc_identity;
 mod recovery_attempt;
 #[path = "session_recovery.rs"]
 mod session_recovery;

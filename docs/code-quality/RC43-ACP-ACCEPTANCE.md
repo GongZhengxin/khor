@@ -64,7 +64,15 @@ node scripts/check-acp-independent.mjs /private/test-manifest.json continue
 4. 发送不含旧标记的新问题，回答应引用旧上下文；从厂商源记录核对同一个 native ID 增加这轮消息，GUI 不重复旧消息。再次重启复读，记录新增精确消息和总行数。
 5. 分别拒绝认证、在恢复响应前中断进程、制造另一宿主占用及重试。另一宿主保持工作，不收到 Khor 的停止／接管请求；失败显示明确状态，解除原因后的显式重试继续同一原始 ID。
 
-基线限制：仅 `load/resume` 能力、未归档、进程扫描不在，都不足以产生可信 Ended。当前正向结束入口为 `LiveKind::observed_execution_ended` → `recovery_attempt::observed_alias_ended`：完整身份一致，原 owner 退出／完整 foreground-absence 事实与已发布 run 等条件匹配，且没有 cleanup barrier；任意别名仍未知就拒绝。新发现外部会话可能保持 Unknown。该接管机制由主线单独协调，不能给测试手工写入 ended／Journal 或将只读通过记作继续成功。
+仅 `load/resume` 能力、未归档、进程扫描不在，都不足以产生可信 Ended。已有正向结束入口仍为 `LiveKind::observed_execution_ended` → `recovery_attempt::observed_alias_ended`；任意明确未结束／未知的别名或 cleanup barrier 仍能阻止恢复。不能给测试手工写入 ended／Journal 或将只读通过记作继续成功。
+
+RC43 为两个当前精确审计启动项增加外部宿主证据：`npx -y @agentclientprotocol/codex-acp@2.13.0` 与 `npx -y @agentclientprotocol/claude-agent-acp@0.115.0`，且必须使用对应内置注册 ID。实时成功 list 才能使用已审计的默认排除归档语义；旧 pin、自定义 ID、参数变体和仅本地历史不继承此事实。
+
+必须在原宿主仍占用时先刷新一次，退出后再刷新。Codex 要求曾观察同一完整 ID 的真实 writer 锁持有，随后在同一协调文件的共享锁保护下确认释放；从未看到持锁、只剩协调锁、协调锁忙或目录身份变化均不能产生资格。Claude 要求当前格式的 `kind=interactive`／`entrypoint=sdk-cli` 注册、同 ID 单一注册、匹配原厂进程名／启动时间／目录；先捕获 OS birth+PGID，再核对进程表和相同 birth，避免 PID 复用借用旧进程信息。只有进程为自身组长，原 leader 与完整组确切退出、原注册删除且没有新注册时才结束。ACP 子进程不是组长时保持未知，不为通过测试放宽。
+
+这些本地证据存于现有来源快照，不能独自授予执行权。每次发现、导入确认、恢复和最终 Journal 预留前重新核对当前注册／原厂证据；失败、过期、元数据损坏、home／workspace／注册目录／协调文件身份变化、新宿主出现或多注册均保留只读。预览与未明确导入的旧观察记录不自动升级。Windows 尚无本轮要求的等价精确身份实现，外部原会话保持只读。
+
+Claude 的非合作外部宿主没有可供 Khor 持有的跨应用原子写入锁。严格观察到退出、用户明确选择导入和最后一刻重验，可避免接管已知活跃者；无法承诺另一个非合作宿主恰在最后检查之后重新启动时的原子互斥。该限制必须单列。Khor 自身仍使用 Journal／epoch／来源栅栏，绝不停止外部任务，恢复拒绝绝不回退新建。
 
 ## 模拟回归与边界
 

@@ -41,6 +41,10 @@ struct StatusFile {
     status_updated_at: Option<i64>,
     #[serde(default)]
     updated_at: Option<i64>,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    entrypoint: Option<String>,
 }
 
 impl StatusFile {
@@ -189,9 +193,69 @@ pub struct Claude {
     root: PathBuf,
 }
 
+pub(crate) struct ExternalSession {
+    pub(crate) native_id: String,
+    pub(crate) pid: u32,
+    pub(crate) cwd: PathBuf,
+    pub(crate) started_ms: i64,
+}
+
 impl Claude {
     pub fn at(root: PathBuf) -> Claude {
         Claude { root }
+    }
+
+    /// Exact native registrations, independently of display-state vocabulary.
+    /// A foreground without `status` still owns its conversation. Any partial
+    /// or unreadable directory scan cannot establish another owner's absence.
+    pub(crate) fn external_sessions(&self) -> Result<Vec<ExternalSession>, String> {
+        let mut sessions = Vec::new();
+        let entries = std::fs::read_dir(self.sessions_dir()).map_err(|e| e.to_string())?;
+        for (index, entry) in entries.enumerate() {
+            if index >= 4096 {
+                return Err("Too many Claude foreground registrations".into());
+            }
+            let path = entry.map_err(|e| e.to_string())?.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("json") {
+                continue;
+            }
+            let pid: u32 = path
+                .file_stem()
+                .and_then(|value| value.to_str())
+                .ok_or("Invalid Claude foreground filename")?
+                .parse()
+                .map_err(|_| "Invalid Claude foreground PID")?;
+            let metadata = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+            if !metadata.is_file() || metadata.len() > 64 * 1024 {
+                return Err("Invalid Claude foreground registration".into());
+            }
+            let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+            if bytes.len() > 64 * 1024 {
+                return Err("Oversized Claude foreground registration".into());
+            }
+            let registration: StatusFile =
+                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            if registration.pid != pid
+                || registration.session_id.is_empty()
+                || registration.started_at <= 0
+                || registration.kind.as_deref() != Some("interactive")
+                || registration.entrypoint.as_deref() != Some("sdk-cli")
+            {
+                return Err("Unverifiable Claude foreground registration".into());
+            }
+            let cwd = registration
+                .cwd
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .ok_or("Missing Claude foreground directory")?;
+            sessions.push(ExternalSession {
+                native_id: registration.session_id,
+                pid,
+                cwd,
+                started_ms: registration.started_at,
+            });
+        }
+        Ok(sessions)
     }
 
     fn sessions_dir(&self) -> PathBuf {
