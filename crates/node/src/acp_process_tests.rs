@@ -353,3 +353,65 @@ fn an_operation_deadline_alone_reaps_the_live_process_and_finishes_its_io_worker
     });
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(windows)]
+#[tokio::test]
+async fn windows_batch_setup_and_session_use_owned_transport_and_literal_arguments() {
+    let root = tempfile::Builder::new()
+        .prefix("khor ACP & %PATH% 中文 ")
+        .tempdir()
+        .unwrap();
+    let shim = root.path().join("demo.cmd");
+    let script = root.path().join("agent.py");
+    let arg = "literal %PATH% & 资料";
+    std::fs::write(&shim, "@echo off\r\npython.exe -u \"%~dp0agent.py\" %*\r\n").unwrap();
+    std::fs::write(
+        &script,
+        format!(
+            "import sys\nassert sys.argv[1:] == ['--profile', '{arg}']\n{}",
+            include_str!("fixtures/acp-owned.py")
+        ),
+    )
+    .unwrap();
+    let command = serde_json::json!({"command":shim,"args":["--profile",arg]}).to_string();
+    for setup in [true, false] {
+        let transport = if setup {
+            spawn_setup(&command, root.path())
+        } else {
+            spawn(&command)
+        }
+        .unwrap();
+        let lifecycle = transport.lifecycle.clone();
+        let (handle, _events) = tokio::time::timeout(
+            Duration::from_secs(10),
+            khor_acp::start_configured_on(
+                transport.streams,
+                transport.lifecycle,
+                root.path().to_owned(),
+                None,
+                khor_acp::Environment::default(),
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(5), handle.shutdown())
+                .await
+                .unwrap()
+                .unwrap(),
+            khor_acp::ShutdownOutcome::ProcessReaped(_)
+        ));
+        lifecycle.confirmed_exit().await.unwrap();
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_batch_rejects_unrepresentable_arguments_before_launch() {
+    for value in ["quote\"in argument", "control\nline", "!delayed!"] {
+        let command = serde_json::json!({"command":"demo.cmd","args":[value]}).to_string();
+        assert!(command_of(&command).is_err());
+    }
+    assert!(command_of(r#"{"command":"demo.exe","args":["quote\"ok"]}"#).is_ok());
+}

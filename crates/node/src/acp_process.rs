@@ -79,14 +79,54 @@ fn command_of(command: &str) -> Result<Command, String> {
     let config = AcpAgent::from_str(command)
         .map_err(|error| error.to_string())?
         .into_config();
-    let mut command = Command::new(config.command());
-    command.args(config.arguments());
     // The Windows owned-process adapter consumes only explicit Command environment.
-    command
-        .env_clear()
-        .envs(std::env::vars_os())
-        .envs(config.environment());
-    command.current_dir(std::env::current_dir().map_err(|error| error.to_string())?);
+    let inherited = |program: &Path| {
+        let mut command = Command::new(program);
+        command
+            .env_clear()
+            .envs(std::env::vars_os())
+            .envs(config.environment());
+        command
+    };
+    let path = config.command();
+    let args = config.arguments();
+    let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+    #[cfg(windows)]
+    if path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
+    {
+        let system = std::env::var_os("SystemRoot")
+            .map(std::path::PathBuf::from)
+            .filter(|dir| dir.is_absolute())
+            .ok_or("Missing Windows system directory")?;
+        let mut command = inherited(&system.join("System32/cmd.exe"));
+        // Only fixed placeholders enter cmd's script. Expand each value once,
+        // inside quotes, so a path containing spaces, & or %PATH% stays literal.
+        // Reject ambiguous quoting/delayed expansion before spawning the job.
+        let mut script = String::new();
+        let program = path.to_str().ok_or("Invalid batch launcher path")?;
+        for (index, value) in std::iter::once(program)
+            .chain(args.iter().map(String::as_str))
+            .enumerate()
+        {
+            if value.contains(['"', '!', '\r', '\n', '\0']) {
+                return Err("Unsupported character in ACP batch launcher or argument".into());
+            }
+            let key = format!("KHOR_ACP_BATCH_{index}");
+            command.env(&key, value);
+            if index > 0 {
+                script.push(' ');
+            }
+            script.push_str(&format!(r#""%{key}%""#));
+        }
+        command.args(["/d", "/s", "/c", &script]);
+        command.current_dir(cwd);
+        return Ok(command);
+    }
+    let mut command = inherited(path);
+    command.args(args).current_dir(cwd);
     Ok(command)
 }
 

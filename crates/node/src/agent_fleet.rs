@@ -306,6 +306,35 @@ pub fn program(id: &str) -> Option<String> {
     crate::find_program(command, path)
 }
 
+/// The Claude adapter delegates to Node's executable-only spawn API. A global
+/// npm shim works in a terminal, but handing it to that API yields EINVAL.
+/// Keep the selected installation and leave explicit user overrides alone.
+pub(crate) fn adapter_program(id: &str) -> Option<String> {
+    let found = program(id)?;
+    #[cfg(windows)]
+    if id == "claude" {
+        return Some(claude_executable(found));
+    }
+    Some(found)
+}
+
+#[cfg(windows)]
+fn claude_executable(found: String) -> String {
+    let path = Path::new(&found);
+    if path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("claude.cmd"))
+        && let Some(dir) = path.parent()
+    {
+        let exe = dir.join("node_modules/@anthropic-ai/claude-code/bin/claude.exe");
+        if exe.is_file() {
+            return exe.display().to_string();
+        }
+    }
+    found
+}
+
 /// [`fleet`] against a stated home and `PATH`, so it is testable without
 /// this machine's own installations deciding the answer.
 pub(crate) fn fleet_at(home: Option<&Path>, path: &str) -> Fleet {
@@ -748,6 +777,21 @@ mod tests {
             );
             assert!(!row.capabilities.contains(&"run") && !row.capabilities.contains(&"acp"));
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn claude_adapter_uses_its_own_npm_engine_only_when_present() {
+        let scratch = Scratch::new("claude-npm");
+        let shim = scratch.0.join("claude.CMD").display().to_string();
+        assert_eq!(claude_executable(shim.clone()), shim);
+        let engine = scratch
+            .dir("node_modules/@anthropic-ai/claude-code/bin")
+            .join("claude.exe");
+        write_program(&engine);
+        assert!(named_by(Some(&claude_executable(shim)), &engine));
+        let explicit = scratch.0.join("claude.exe").display().to_string();
+        assert_eq!(claude_executable(explicit.clone()), explicit);
     }
 
     #[cfg(windows)]

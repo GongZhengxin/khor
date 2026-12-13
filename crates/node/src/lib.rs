@@ -2700,7 +2700,7 @@ impl Node {
             }
             let installed = if std::env::var_os(variable).is_some() {
                 true
-            } else if let Some(program) = agent_fleet::program(native) {
+            } else if let Some(program) = agent_fleet::adapter_program(native) {
                 launch["env"][variable] = serde_json::json!(program);
                 true
             } else {
