@@ -294,9 +294,10 @@ impl Node {
         else {
             return Ok(false);
         };
-        if expected_cwd.canonicalize().ok().is_none()
-            || expected_cwd.canonicalize().ok() != row.cwd.canonicalize().ok()
-        {
+        let Ok(expected_cwd) = expected_cwd.canonicalize() else {
+            return Ok(false);
+        };
+        if Some(expected_cwd) != row.cwd.canonicalize().ok() {
             return Ok(false);
         }
         let identity = self.import_identity(agent, native);
@@ -472,11 +473,7 @@ impl Node {
             if let Some(native) = external_owner::audited(agent, &spec) {
                 // The two exact audited upstream pins exclude archived rows
                 // by default. Do not apply this fact to older or custom argv.
-                for row in &mut catalog.sessions {
-                    if row.archived.is_none() {
-                        row.archived = Some(false);
-                    }
-                }
+                external_owner::qualify_unarchived(agent, &spec, &mut catalog);
                 let previous = read_snapshot(self.root(), agent, &spec)?;
                 let root = self.root().to_path_buf();
                 let listed = catalog.clone();
