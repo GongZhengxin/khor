@@ -56,3 +56,11 @@ Lab 使用已由协调者启动的隔离实例，记录实际 origin／引擎／
 `cd apps/gui && npm run acp -- --startup-only` 运行既有正常 `acp` 门的启动部分，包含完整生产 App、ChatView 与会话设置菜单。新增1482／390宽的同一连续流程：初始空白、虽有authMethods和旧needs_login仍无误提示／启动记录／原始导出；先输入精确草稿，从实际菜单登录，接收带具体错误的authenticate control_result并显示alert，原草稿不变且没有发送；同一菜单明确重试登录成功后，错误清除、草稿仍在；发送后同一session获得send_committed和规范历史中的唯一用户消息／回复，输入清空且没有残留失败草稿。完整`npm run acp`也执行它，无需新package入口或workflow。
 
 fixture为`apps/gui/scripts/fixtures/authentication-retry.mjs`，仅代替传输／智能体，不替换组件、hook或草稿逻辑。首次命令入队的HTTP null不冒充认证成功，测试必须看到明确失败结果；未登录就发送和额外自动重试均由fixture拒绝。它证明GUI对认证结果的处理，不证明厂商真实账号能登录。开发机仅执行该fixture与真实canonical-chat fixture的协议状态/历史轻量检查及脚本语法；未启动浏览器，GUI结果待CI，不计为P0-05实机已通过。
+
+## P1-02 原生多 webview 窗口收口
+
+Tauri2.11.5的get_webview_window/webview_windows只返回单webview窗口；主窗口挂上浏览子视图后不再属于该集合。更新准入现以app.windows枚举main/settings/code:原生内容窗口，设置定位也使用get_window(main)，原阻碍、成员变化、超时、nonce与释放防护保持。设置仍在主窗口打开，旧独立settings仅作兼容。
+
+macos26 GUI runner执行：`python3 apps/gui/scripts/native-update-admission-probe/run.py --out "$RUNNER_TEMP/update-admission"`。独立Tauri/Wry主线程程序含真实WK浏览子视图，编译原生产UpdateAdmission、native-main helper与gui-core类型，覆盖主窗口不漏、旧settings、未关闭code编辑器、main未保存、实际5秒超时及失败/成功许可释放后的重试。无产品安装、签名、升级下载或账号；WK文档内的checkpoint数组是受控状态，不冒充生产React lifecycle或真实安装更新。反例、依赖、结果边界见该probe目录README。
+
+本机仅Rustfmt解析／格式、Python语法与Tauri2.11.5源码API核对；未编译或执行原生程序，必须由构建机运行。旧查找与枚举可各用负控开关在证据目录的源码副本恢复，预期失败；不改产品checkout或已安装App。

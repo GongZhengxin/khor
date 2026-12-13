@@ -286,7 +286,10 @@ impl Request {
 }
 
 fn content_windows(app: &AppHandle) -> BTreeSet<String> {
-    app.webview_windows()
+    // A native window can own the App webview plus browsing child views.
+    // Tauri excludes those parents from webview_windows(); checkpoints belong
+    // to native content windows regardless of their current webview count.
+    app.windows()
         .keys()
         .filter(|label| {
             label.as_str() == "main" || label.as_str() == "settings" || label.starts_with("code:")

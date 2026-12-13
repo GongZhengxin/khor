@@ -1,0 +1,20 @@
+# Isolated native update admission
+
+Run on macOS26 with a logged-in WindowServer session, Xcode26, the candidate's Rust toolchain, Cargo dependencies/network and native WebKit. No frontend build, product install, signing, update download, account, credential or Khor store is used. The first build compiles the existing gui-core dependency graph and can take several minutes; reuse the same output target. Do not run on a source-only coordinator.
+
+```sh
+python3 apps/gui/scripts/native-update-admission-probe/run.py --out "$RUNNER_TEMP/update-admission"
+```
+
+The standalone Rust main runs a real `tauri::Builder`/Wry event loop on the main thread. `tauri::test::mock_context` supplies empty configuration/assets only; the runtime is **not MockRuntime**. Real WKWebViews load about:blank. The harness compiles verbatim production UpdateAdmission and the native-main settings helper, with the actual gui-core UpdateBlocker/UpdatePreparation and catalog. Window checkpoints receive targeted Tauri events and evaluate blocker arrays in their real WK documents. This surrogate checkpoint does not claim to test the production React lifecycle, installer or vendor login; those remain separate gates.
+
+Covered: main containing a real browser child (and absent from Tauri webview_windows), settings routed to that same main, compatibility with a legacy standalone settings window, unclosed code: editor rejected without being closed, main unsaved-content blocker, actual unchanged five-second legacy-settings timeout, recovery after both failures, and permit-drop followed by another successful preparation. Reports retain each window's received count, precise failure and source/lock hashes. The probe does not grant a restart or install anything outside its process.
+
+Negative controls modify owned **copies** only and must exit nonzero:
+
+```sh
+python3 apps/gui/scripts/native-update-admission-probe/run.py --out "$RUNNER_TEMP/update-admission" --legacy-window-enumeration
+python3 apps/gui/scripts/native-update-admission-probe/run.py --out "$RUNNER_TEMP/update-admission" --legacy-settings-lookup
+```
+
+Use `--build-only` for remote compilation without launching windows. It is not a native acceptance result. Outputs and the generated Cargo project stay in the owned external evidence directory. Source-only validation is limited to Python/Rust syntax and API inspection; the native test must be run on the builder before counting P1-02 as passed.
