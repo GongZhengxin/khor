@@ -20,8 +20,9 @@ export function installSources(home, profile) {
   const claude = '22345678-1234-4234-8234-123456789abc';
   const dsh = 'session-desktop-12345678';
   const cold = profile === 'desktop';
+  const custom = profile === 'custom' || profile === 'faults';
   const rows = [];
-  if (profile !== 'empty' && profile !== 'custom') {
+  if (profile !== 'empty' && !custom) {
     const text = cold ? 'Codex 压缩归档中的正文' : 'Codex CLI history body';
     const header = lines({type:'session_meta',payload:{id:codex,cwd}});
     const message = lines({type:'event_msg',payload:{type:'agent_message',message:text}});
@@ -59,10 +60,10 @@ export function installSources(home, profile) {
   if (profile === 'cli' || profile === 'adapters') {
     executable('codex', "require('node:fs').writeFileSync(process.env.HOME+'/unexpected-cli','called');process.exit(1);");
   }
-  if (profile === 'adapters' || profile === 'custom') {
+  if (profile === 'adapters' || custom) {
     // A real stdio handshake with three capabilities: list + native fallback,
     // list + read, and list only. A provider without read must never receive it.
-    const providers = profile==='custom'
+    const providers = custom
       ? [['unlisted-tool','opaque-session','Custom history']]
       : [['npx',codex,'Codex notes'],['gemini','foreign-1','ACP notes'],['opencode','limited-1','List only']];
     for (const [name, id, title] of providers) {
@@ -76,20 +77,38 @@ const send = value => console.log(JSON.stringify({jsonrpc:'2.0', ...value}));
 require('node:readline').createInterface({input:process.stdin}).on('line', line => {
   const {id:request,method,params} = JSON.parse(line);
   if (request === undefined) return;
-  fs.appendFileSync(home+'/methods.jsonl', JSON.stringify({agent,method,args})+'\\n');
-  if (method==='initialize') {
-    send({id:request,result:{protocolVersion:1,agentCapabilities:{sessionCapabilities:{list:{}}},
-      agentInfo:{name:agent,version:'1.0.0'},...(canRead?{_meta:{sessionRead:{supported:true}}}:{})}});
-  } else if (method==='session/list') {
-    send({id:request,result:{sessions:[{sessionId:id,title:${JSON.stringify(title)},cwd}]}});
-  } else if (method==='_session/read' && canRead && params.sessionId===id) {
+  fs.appendFileSync(home+'/methods.jsonl', JSON.stringify({agent,method,args,params})+'\\n');
+  const fault = fs.existsSync(home+'/fault') ? fs.readFileSync(home+'/fault','utf8') : '';
+  const replay = () => {
     if (params.replayFrom.type==='start') send({method:'session/update',params:{sessionId:id,update:{sessionUpdate:'agent_message_chunk',
       content:{type:'text',text:'ACP streamed history message'}}}});
     send({id:request,result:{cursorId:'end'}});
+  };
+  if (method==='_session/read' && canRead && params.sessionId===id && fault==='read-hold') {
+    fs.writeFileSync(home+'/read-held','ready');
+    const timer = setInterval(()=>{
+      if (fs.existsSync(home+'/fault') && fs.readFileSync(home+'/fault','utf8')==='read-hold') return;
+      clearInterval(timer);replay();
+    },20);
+    return;
+  }
+  if (method==='session/list' && fault.startsWith('list-') || method==='_session/read' && fault.startsWith('read-')) {
+    if (fault.endsWith('disconnect')) process.exit(19);
+    send({id:request,error:{code:fault.endsWith('login')?-32000:-32603,message:'fixture '+fault}});
+    return;
+  }
+  if (method==='initialize') {
+    send({id:request,result:{protocolVersion:1,agentCapabilities:{sessionCapabilities:{list:{}}},
+      agentInfo:{name:agent,version:'1.0.0'},authMethods:[{id:'fixture-login',name:'Fixture login'}],
+      ...(canRead?{_meta:{sessionRead:{supported:true}}}:{})}});
+  } else if (method==='session/list') {
+    send({id:request,result:{sessions:[{sessionId:id,title:${JSON.stringify(title)},cwd}]}});
+  } else if (method==='_session/read' && canRead && params.sessionId===id) {
+    replay();
   } else send({id:request,error:{code:-32601,message:'Unexpected operation'}});
 });`);
     }
-    rows.push(profile==='custom'
+    rows.push(custom
       ? {id:'opaque-session',agent:'custom-work',text:'ACP streamed history message'}
       : {id:'foreign-1',agent:'gemini',text:'ACP streamed history message'});
   }
