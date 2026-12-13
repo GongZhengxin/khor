@@ -16,6 +16,7 @@ import { useSessionAttention } from "@/hooks/use-session-attention";
 import { useWindowFocus } from "@/hooks/use-window-focus";
 import { useSessionReads } from "@/hooks/use-session-reads";
 import { useShellReadings } from "@/hooks/use-shell-readings";
+import { useShellNavigation } from "@/hooks/use-shell-navigation";
 import { sessionCwdOnScreen, workspaceCwd, followsSessionCwd } from "@/lib/session-cwd";
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
@@ -765,9 +766,7 @@ export default function App() {
   const settingsRequest=useRef<SettingsLeave|null>(null);
   // The current editor approves a whole navigation transaction. A guarded
   // setter alone would still change selections/tabs behind a cancelled exit.
-  const requestNavigation=useCallback((proceed:()=>void)=>{
-    if(settingsRequest.current)settingsRequest.current(proceed);else proceed();
-  },[]);
+  const { requestNavigation, deferNavigation } = useShellNavigation(settingsRequest);
   // **`OPEN_SESSION_EVENT`'s opener**, assigned after every piece it uses
   // exists (`sessionTabs` is declared far above, `setMorePage` right here).
   // The listener's effect was registered before this assignment on purpose:
@@ -1801,9 +1800,10 @@ export default function App() {
     if (!d) return;
     const name = machine || d.name;
     if (dir) return openDirMain(name, path);
+    const commit = deferNavigation();
     void fetchWorkspaces()
       .catch(() => [] as WorkspaceRow[])
-      .then((list) => requestNavigation(() => {
+      .then((list) => commit(() => {
         const ws = holding(list, d.id, path);
         setMorePage(null);
         setLanding("workspaces");
@@ -2089,8 +2089,9 @@ export default function App() {
       setFileStart({ path: abs, at: Date.now() });
       setScreen("detail");
     };
-    const onPage = () => requestNavigation(openMachineFile);
-    void fetchWorkspaces().then((list) => requestNavigation(() => {
+    const commit = deferNavigation();
+    const onPage = () => commit(openMachineFile);
+    void fetchWorkspaces().then((list) => commit(() => {
       const ws = device === null ? null : holding(list, device.id, abs);
       if (ws === null) return openMachineFile();
       setMorePage(null);
