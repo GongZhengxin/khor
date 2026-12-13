@@ -134,6 +134,9 @@ async function checkProfile(browser, usage, profile) {
     await page.locator('[data-import-refresh]:visible:enabled').waitFor();
   };
   const row = id => page.locator('[data-import-row*="'+id+'"]:visible');
+  // SideSeat portals the controls and failures beside the list. They are
+  // not DOM descendants of data-import-sidebar on the production shell.
+  const importHeader = () => page.locator('[data-import-header]:visible');
   const methods = join(home,'methods.jsonl');
   const assertReadonly = async (region, preview=false) => {
     // The saved view has a non-editable status in the composer column.
@@ -179,7 +182,7 @@ async function checkProfile(browser, usage, profile) {
           assert.equal((await bridge.sessions()).length,0);
           assert.equal(await page.locator('[data-import-row]').count(),0);
           // Failure must be visible as a failed source, not a successful empty catalog.
-          await page.locator('[data-import-sidebar] details summary').waitFor();
+          await importHeader().locator('details summary').waitFor();
         }
         rmSync(join(home,'fault'));
       }
@@ -223,7 +226,7 @@ async function checkProfile(browser, usage, profile) {
           await page.locator('[data-import-confirm]:enabled').click();
           assert(!(await failed).ok());
           await page.locator('[data-import-confirm]:enabled').waitFor();
-          const alert=page.locator('[data-import-sidebar] [role="alert"]');
+          const alert=importHeader().getByRole('alert');
           await alert.filter({hasText:'Custom history'}).waitFor();
           assert.match(await alert.innerText(),/Custom history: .+/,'failure needs a source and a visible reason');
           if(fault==='read-login')assert.match(await alert.innerText(),/fixture read-login/);
@@ -254,7 +257,7 @@ async function checkProfile(browser, usage, profile) {
       }
       await page.locator('[data-import-confirm]').click();
       for (const {id} of rows) await page.locator('[data-import-row*="'+id+'"][data-import-intent="open"]').waitFor();
-      assert.equal(await page.locator('[data-import-sidebar] [role="alert"]').count(),0,'successful retry kept an obsolete failure');
+      assert.equal(await importHeader().getByRole('alert').count(),0,'successful retry kept an obsolete failure');
       assert.deepEqual(actions.filter(a=>a.kind==='observe').map(a=>a.native_id).sort(),
         [...rows.map(r=>r.id),...(profile==='faults'?['opaque-session','opaque-session']:[])].sort());
       assert(!actions.some(a=>a.kind==='apply'));
