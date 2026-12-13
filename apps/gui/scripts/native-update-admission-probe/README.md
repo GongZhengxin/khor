@@ -28,3 +28,7 @@ python3 apps/gui/scripts/native-update-admission-probe/check_manifest.py
 ```
 
 It checks actual manifest generation with all repository patches, resolver inheritance, reused-lock reset, TOML field preservation, vendored iroh versus registry substitution, and dependency version drift. Native process timeouts preserve partial logs and a failed receipt; stale native reports are removed before each launch. These checks do not replace remote Rust compilation or native execution.
+
+Startup waits for the real `PageLoadEvent::Finished` hook from all four views before any JavaScript evaluation. The hook is registered on Builder before setup creates windows and retains completed labels, so an early load cannot be missed. In Wry0.55.1, `did_commit_navigation` drains `pending_scripts` before Finished; evaluating earlier would queue only the script and drop its callback. The existing document.readyState checks still run after this native barrier. Production admission's five-second deadline is unchanged.
+
+Native errors include a stage and window, loaded-window set, received checkpoint counts and callback errors. JavaScript dispatch, callback timeout and closed channel identify their view. Tauri2.11.5 `AnyLabel` targets match the registered `Webview` label even when its native parent owns another child; subsequent checkpoints therefore use the same native event route after load without navigating the documents. Reports retain setup failures too. This barrier/API review is source-only until the runner executes it.
