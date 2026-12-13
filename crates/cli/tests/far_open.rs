@@ -100,6 +100,9 @@ fn next_note(conn: &mut TcpStream) -> GuiNote {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_conversation_is_born_on_the_machine_the_wizard_named_and_spoken_to_from_here() {
+    // Alpha formats the registry list before its refusal crosses the wire.
+    // Use the same inherited locale here as the real CLI does on startup.
+    khor_catalog::lang::set(khor_catalog::lang::from_env());
     let ra = root("alpha");
     let rb = root("beta");
     let fake = ra.join("claude.py");
