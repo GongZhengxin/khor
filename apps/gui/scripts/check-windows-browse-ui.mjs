@@ -46,7 +46,7 @@ try{
     assert.deepEqual(await page.evaluate(()=>browseProbe.reads),['',root+sep+'anaconda3'],'entering a canonical Windows directory preserves backslashes');await page.locator('[data-files-name="报告.txt"]').waitFor();
     await page.locator('[data-files-name="报告.txt"] button').first().click();assert.deepEqual(await page.evaluate(()=>browseProbe.files),[root+sep+'anaconda3'+sep+file]);
     await page.locator('[data-up]').click();await page.locator('[data-files-name=anaconda3]').waitFor();assert.equal(await page.evaluate(()=>browseProbe.reads.at(-1)),root,'Up keeps the canonical drive prefix');}
-    if(scope==='menu'){await page.locator('[data-popup-trigger]').click();const card=page.locator('[data-popup-menu]:visible');await card.waitFor();
+    if(scope==='menu'){await page.getByRole('button',{name:'Branch: main',exact:true}).click();const card=page.locator('[data-popup-menu]:visible');await card.waitFor();
     await page.waitForFunction(()=>document.querySelector('[data-popup-menu][data-phase=open]:not([data-morphing])'));
     const geometry=await card.evaluate(menu=>[...menu.querySelectorAll('.lg-menu-item[data-popup-option]')].map(row=>{
       const box=row.getBoundingClientRect();const texts=[...row.querySelectorAll('span.block')].map(text=>{const range=document.createRange();range.selectNodeContents(text);return range.getBoundingClientRect()});
