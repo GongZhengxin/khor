@@ -101,6 +101,7 @@ def main():
         "apps/gui/scripts/editor-history-probe/lib.rs",
         "apps/gui/scripts/native-keyboard-probe/paste-fixture/lib.rs",
         "apps/gui/scripts/native-menu-probe/lib.rs",
+        "apps/gui/scripts/native-update-admission-probe/Probe.rs",
         "scripts/fixtures/native-io.rs",
         "scripts/fixtures/native-paste.rs",
     }
