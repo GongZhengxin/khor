@@ -355,6 +355,9 @@ mod tests {
     /// head was trimmed past it asks again, and `CSI > 4 m` or RIS end it.
     #[test]
     fn modify_other_keys_is_kept() {
+        // tmux 3.4 asks its outer terminal for level 1; since 3.5 it
+        // asks for level 2. Replaying a trimmed head preserves either.
+        assert_eq!(after(b"\x1b[?1049h\x1b[>4;1m"), b"\x1b[?1049h\x1b[>4;1m");
         assert_eq!(after(b"\x1b[?1049h\x1b[>4;2m"), b"\x1b[?1049h\x1b[>4;2m");
         assert!(after(b"\x1b[>4;2m\x1b[>4m").is_empty());
         assert!(after(b"\x1b[>4;1m\x1bc").is_empty());

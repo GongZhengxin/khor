@@ -11,7 +11,7 @@
 //! program that asks for modifyOtherKeys (as Claude Code does) and writes
 //! what it reads to a file, `LiveKind::attach_multiplexed`, a real host
 //! and its tmux client. Then: tmux asks khor's terminal for
-//! modifyOtherKeys (`CSI > 4 ; 2 m` in the stream), and the face's
+//! modifyOtherKeys (level 1 on tmux 3.2–3.4, level 2 since 3.5), and the face's
 //! Shift+Enter (`CSI 27 ; 2 ; 13 ~`, `lib/term-kitty.ts`) reaches the pane
 //! program as those same bytes, where a plain Enter stays a CR.
 //!
@@ -209,6 +209,23 @@ fn attach_and_check(root: &Path, vendors: &Path) {
         "the ready pane requested extended keys: {mode:?}"
     );
 
+    // Upstream 3.4 tty-features.c advertises Eneks as CSI > 4 ; 1 m;
+    // 3.5 changed it to level 2. Both levels encode Shift+Enter below as
+    // CSI 27 ; 2 ; 13 ~. Assert the version's actual request, rather than
+    // requiring 3.5's outer-terminal preference from an older server.
+    let version = s.tmux(&["display-message", "-p", "-t", "work", "#{version}"]);
+    let (major, minor) = version.split_once('.').expect("a numeric tmux version");
+    let major: u32 = major.parse().expect("tmux version has a numeric major");
+    let minor: u32 = minor
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .expect("tmux version has a numeric minor");
+    let outer_level = if (major, minor) < (3, 5) { 1 } else { 2 };
+    let outer_request = format!("\x1b[>4;{outer_level}m");
+    eprintln!("tmux {version}: expecting outer modifyOtherKeys level {outer_level}");
+
     let id = tmux
         .sweep(&Procs::snapshot())
         .rows
@@ -233,17 +250,19 @@ fn attach_and_check(root: &Path, vendors: &Path) {
             clients()
         );
 
-        // What xterm sees: tmux asks khor's terminal for modifyOtherKeys.
+        // What xterm sees: tmux asks khor's terminal for its declared
+        // modifyOtherKeys level. This is independent of the pane's level
+        // 2 request: the outer protocol is selected by tmux's Eneks.
         let mut conn = khor_node::host::connect(&dir, 80, 24).expect("the host takes an attacher");
         conn.set_read_timeout(Some(Duration::from_millis(200)))
             .unwrap();
         let mut modes = khor_node::modes::Modes::default();
         let mut seen = Vec::new();
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !String::from_utf8_lossy(&modes.preamble()).contains("\x1b[>4;2m") {
+        while !String::from_utf8_lossy(&modes.preamble()).contains(&outer_request) {
             assert!(
                 Instant::now() < deadline,
-                "tmux never asked khor's terminal for modifyOtherKeys; stream: {:?}",
+                "tmux {version} never asked khor's terminal for modifyOtherKeys level {outer_level}; stream: {:?}",
                 String::from_utf8_lossy(&seen)
             );
             let mut buf = [0u8; 65536];
@@ -253,7 +272,8 @@ fn attach_and_check(root: &Path, vendors: &Path) {
             }
         }
 
-        // The face's Shift+Enter at level 2, then a plain Enter.
+        // The face sends these same Shift+Enter bytes at either outer
+        // level, while the pane asked for level 2. Plain Enter stays CR.
         write_frame(&mut conn, &ClientOp::Input(b"\x1b[27;2;13~".to_vec())).unwrap();
         write_frame(&mut conn, &ClientOp::Input(b"\r".to_vec())).unwrap();
         let read = || std::fs::read(&log).unwrap_or_default();
