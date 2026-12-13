@@ -6749,11 +6749,11 @@ pub(crate) fn find_program(command: &str, path: &str) -> Option<String> {
         }
     };
     let candidate = std::path::Path::new(command);
+    #[cfg(not(windows))]
     let names = vec![candidate.to_path_buf()];
     #[cfg(windows)]
     let names = {
-        let mut values = names;
-        #[cfg(windows)]
+        let mut values = Vec::new();
         if candidate.extension().is_none() {
             let extensions =
                 std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
@@ -6766,6 +6766,9 @@ pub(crate) fn find_program(command: &str, path: &str) -> Option<String> {
                 values.push(std::path::PathBuf::from(name));
             }
         }
+        // npm places a POSIX shell script next to the Windows .cmd shim.
+        // Prefer PATHEXT matches within each directory, preserving PATH order.
+        values.push(candidate.to_path_buf());
         values
     };
     if candidate.is_absolute() || candidate.components().count() > 1 {

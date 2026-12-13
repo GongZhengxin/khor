@@ -760,7 +760,12 @@ mod tests {
         let claude = native.join("claude.exe");
         write_program(&claude);
         for name in ["codex", "dsh", "npx"] {
+            write_program(&npm.join(name));
             write_program(&npm.join(format!("{name}.cmd")));
+            assert!(named_by(
+                installed_program(name, Some(&scratch.0), &path).as_deref(),
+                &npm.join(format!("{name}.cmd"))
+            ));
         }
         let fleet = fleet_at(Some(&scratch.0), &path);
         assert_eq!(fleet.runner, Some("npx"));
