@@ -19,7 +19,7 @@ node apps/gui/scripts/check-shell-navigation.mjs
 node apps/gui/scripts/check-update-preparation-lifecycle.mjs
 ```
 
-分别为 10、8、3 项。既有 `node apps/gui/scripts/check-session-link-routing.mjs` 已改为真实 SessionLinkScope→真实 handoff 事件的9项检查；不再从 App 提取已删除的 sessionHome。`--drop-session` 仅在内存去掉源会话参数作负控，必须失败。生产检查使用已声明的 typescript devDependency 做内存 JSX 转换，无产品构建或磁盘产物。读取使用真实生产 hook／pollQueue，控制 React 调度、传输及计时器；导航使用真实控制器和提取的 App 命令体；更新使用真实窗口桥／RestartChecklist，控制原生回复。不访问用户目录、不启动浏览器或 App。`--legacy` 对三个入口读取固定基线 `48b46374e` 的相关生产源码，预期非零退出：读取 8 例失败、导航实际命令 2 例失败、更新 1 例失败。`check-shell-readings.mjs --source-ref=8f2bf96ab` 可复现延迟调用旧 refresh 的3例失败；当前版本10/10通过。新增检查进入 `npm run frontend-async-lifecycle`，既有 `test:unit` 会执行。原有 frontend-async-lifecycle 需要已安装 esbuild；本机不安装依赖。
+分别为 13、8、3 项。既有 `node apps/gui/scripts/check-session-link-routing.mjs` 已改为真实 SessionLinkScope→真实 handoff 事件的9项检查；不再从 App 提取已删除的 sessionHome。`--drop-session` 仅在内存去掉源会话参数作负控，必须失败。生产检查使用已声明的 typescript devDependency 做内存 JSX 转换，无产品构建或磁盘产物。读取使用真实生产 hook／pollQueue，控制 React 调度、传输及计时器；导航使用真实控制器和提取的 App 命令体；更新使用真实窗口桥／RestartChecklist，控制原生回复。不访问用户目录、不启动浏览器或 App。`--legacy` 对三个入口读取固定基线 `48b46374e` 的相关生产源码，预期非零退出：读取 8 例失败、导航实际命令 2 例失败、更新 1 例失败。`check-shell-readings.mjs --source-ref=8f2bf96ab` 可复现延迟调用旧 refresh 的3例失败；当前版本13/13通过（其中3项是新增机器列表命令，基线没有该命令时不执行这3项）。新增检查进入 `npm run frontend-async-lifecycle`，既有 `test:unit` 会执行。原有 frontend-async-lifecycle 需要已安装 esbuild；本机不安装依赖。
 
 整合候选在构建机执行 `npm run test:types`、`npm run frontend-async-lifecycle`、`npm run settings-navigation`，以及完整 Quality。正式 App Lab 增补：
 
@@ -48,3 +48,5 @@ Lab 使用已由协调者启动的隔离实例，记录实际 origin／引擎／
 | P1-02 多窗口更新 | 记录发起更新的版本。主窗口＋独立设置＋独立 code:* 编辑器，编辑器持有未保存内容。发起更新须显示具体窗口 label 与关闭原因，不能丢内容或自动关窗。关闭指定编辑器；设置内制造未保存／输入中阻碍再试，显示对应原因；解除后重试成功。另做隔离窗口不回复／发送失败，检查明确超时／发送原因及失败后的解除锁定。旧轮回复迟到不得解锁新轮。完成后重开核对草稿、会话、版本与安装指纹。 | 确定调度通过；安装更新未执行 |
 
 若候选由 rc.42 发起升级，rc.42 自身无法补上候选的新诊断；其行为单列。候选自身的多窗口诊断须再从隔离候选安装发起下一轮可丢弃演练验证。没有可安装目标或原生调度条件时，保留未执行，不能改为源码通过。
+
+机器新增回调通过 hook 的 refreshDevices 立即刷新机器列表，避免将旧 setDevices 写入者留在 App；它不等待 peer sync，也受提交策略／生命周期／设备回执顺序约束。`node apps/gui/scripts/check-shell-bindings.mjs`（既有typescript依赖）对五个拆分相关源文件做 noEmit+noResolve 的语法与未声明标识符检查，包括 JSX、嵌套闭包和传给 then 的回调；它纳入 frontend-async-lifecycle，不能代替完整 types。`--source-ref=e90c6621b` 能准确复现遗漏的 setDevices/TS2552。

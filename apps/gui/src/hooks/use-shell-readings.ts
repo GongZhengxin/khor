@@ -237,6 +237,19 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
   }, [hidden, woken, watchDevices, locked, pollDevices]);
 
 
+  /** A successful machine mutation refreshes its list immediately, without
+   * waiting for the broader peer sync. Keep its writer inside this owner. */
+  const refreshDevices = useCallback(async () => {
+    const policy = committedPolicy.current;
+    if (!policy.active || policy.locked) return;
+    const owner = deviceLifetime.current;
+    const request = ++deviceRequest.current;
+    const machines = await fetchDevices();
+    if (owner !== deviceLifetime.current || request < deviceApplied.current) return;
+    deviceApplied.current = request;
+    setDevices(machines);setDevicesRead(true);
+  }, []);
+
   // Pinning: ask the node, then refresh from it. **The rows are not
   // reordered here** — the order is the node's answer, and guessing it
   // locally would mean the screen briefly shows an order the library
@@ -281,5 +294,5 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
       setDevices(machines);setDevicesRead(true);
     }
   }, []);
-  return { rawRows, devices, rowsRead, devicesRead, sessionReadError, refresh };
+  return { rawRows, devices, rowsRead, devicesRead, sessionReadError, refresh, refreshDevices };
 }

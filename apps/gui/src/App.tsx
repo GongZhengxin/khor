@@ -27,7 +27,6 @@ import { rungOffScreen } from "@/lib/bell-marks";
 import { FinishedWatch, type Finished } from "@/lib/finished";
 import { IMPORT_SESSION_EVENT, NEW_SESSION_EVENT, OPEN_DIR_EVENT, OPEN_PATH_EVENT, OPEN_SESSION_EVENT, OPEN_URL_EVENT, STEP_TAB_EVENT } from "@/lib/composer-handoff";
 import {
-  fetchDevices,
   fetchLs,
   fetchTabs,
   notifyFinished,
@@ -543,7 +542,7 @@ export default function App() {
   const [arrangeBy, setArrangeBy] = useState<string>(storedArrange);
   const hidden = useHidden();
   const woken = useWoken();
-  const { rawRows, devices, rowsRead, devicesRead, sessionReadError, refresh } = useShellReadings({
+  const { rawRows, devices, rowsRead, devicesRead, sessionReadError, refresh, refreshDevices } = useShellReadings({
     arrangeBy, hidden, woken, locked: lock.locked, watchDevices: landing === "devices", onSessions: announceFinished,
   });
   const { rows, read: readSession } = useSessionReads(rawRows);
@@ -2780,9 +2779,7 @@ export default function App() {
         start={dialog === "add-ssh" ? "ssh" : "ticket"}
         promote={promoting}
         onAdded={() => {
-          fetchDevices()
-            .then(setDevices)
-            .catch(() => {});
+          refreshDevices().catch(() => {});
           refresh().catch(() => {});
         }}
         onOpenSession={(id) => {

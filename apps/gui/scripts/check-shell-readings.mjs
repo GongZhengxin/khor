@@ -107,6 +107,19 @@ try {
       assert.deepEqual(f.value.rawRows,[]);assert.deepEqual(f.value.devices,[]);assert.equal(f.lateSets,0);
     }
   });
+  if (source.includes('const refreshDevices')) {
+  await check('machine mutation refresh is immediate and ordered with device polling',async own=>{
+    const f=mount({watchDevices:true});own(f);await f.flush();f.sessions[0].resolve([]);f.devices[0].resolve([]);await f.flush();
+    const old=f.value.refreshDevices();await f.flush();assert.equal(f.syncs.length,0,'machine list must not wait for peer sync');
+    const first=f.devices.at(-1);f.beat(2000);await f.flush();const current=f.devices.at(-1);assert.notEqual(first,current);
+    current.resolve([{id:'current'}]);first.resolve([{id:'old'}]);await old;await f.flush();assert.equal(f.value.devices[0].id,'current');
+  });
+  for (const departure of ['lock','unmount']) await check('old machine refresh cannot start after '+departure,async own=>{
+    const f=mount();own(f);await f.flush();f.sessions[0].resolve([]);f.devices[0].resolve([]);await f.flush();
+    const old=f.value.refreshDevices;if(departure==='lock')f.render({locked:true});else f.close();await f.flush();
+    const before=f.devices.length;await old();await f.flush();assert.equal(f.devices.length,before);assert.deepEqual(f.value.devices,[]);assert.equal(f.lateSets,0);
+  });
+  }
   await check('finish announcement uses current focus policy without a new read',async own=>{
     const calls=[];const f=mount({onSessions:()=>calls.push('old')});own(f);await f.flush();
     f.render({onSessions:()=>calls.push('current')});assert.equal(f.sessions.length,1);f.sessions[0].resolve([]);await f.flush();assert.deepEqual(calls,['current']);
