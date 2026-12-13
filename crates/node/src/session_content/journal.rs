@@ -1032,6 +1032,23 @@ pub(crate) fn parse_record(text: &str) -> Vec<super::ContentEvent> {
             let Some(notification) = object.remove("notification") else {
                 return vec![ContentEvent::Reference];
             };
+            // session/read can replay its transport cursor as an extension
+            // unknown to the typed SDK. Preserve the raw journal, but never
+            // project the opaque cursor into an assistant message or error.
+            let update = &notification["update"];
+            if update["sessionUpdate"] == "cursor_update" {
+                return if notification["sessionId"]
+                    .as_str()
+                    .is_some_and(|id| !id.is_empty())
+                    && update["cursorId"]
+                        .as_str()
+                        .is_some_and(|id| !id.is_empty() && id.len() <= 16 * 1024)
+                {
+                    vec![ContentEvent::LiveOnlyNotice]
+                } else {
+                    vec![ContentEvent::Reference]
+                };
+            }
             let Ok(parsed) = serde_json::from_value::<SessionNotification>(notification.clone())
             else {
                 return vec![ContentEvent::Reference];

@@ -567,10 +567,20 @@ mod tests {
         let commands = json!({"kind":"update","notification":{"sessionId":"s","update":{
             "sessionUpdate":"available_commands_update","availableCommands":[]
         }}});
-        for control in [notice, commands] {
+        let cursor = json!({"kind":"update","notification":{"sessionId":"s","update":{
+            "sessionUpdate":"cursor_update","cursorId":"read:v1:opaque","anchor":null,"capabilities":{}
+        }}});
+        for control in [notice, commands, cursor.clone()] {
             let projected = acp.body_projection(&control.to_string()).unwrap();
             assert!(projected.complete && projected.entries.is_empty());
         }
+        let mut malformed = cursor;
+        malformed["notification"]["update"]["cursorId"] = json!("");
+        assert!(
+            !acp.body_projection(&malformed.to_string())
+                .unwrap()
+                .complete
+        );
     }
 
     #[test]

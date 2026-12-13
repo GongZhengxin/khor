@@ -675,26 +675,26 @@ impl crate::Node {
             // This read-only offer may expose "check again" from a previous
             // successful listing. Execution always refreshes before admission.
             let ended = self.live.observed_record_ended(&native, &record, false)?;
-            let support = self
-                .recovery_launch(&record.title, record.cwd.as_deref(), native.clone(), true)
-                .ok()
-                .and_then(|launch| {
-                    recovery_attempt::matching_support(&directory, &native, &launch.encoded).ok()
-                })
-                .or_else(|| {
-                    record
-                        .adopt_on_open
-                        .then(|| self.import_recovery_support(&native.agent, &native.native_id))
-                        .flatten()
-                })
-                .unwrap_or(RecoverySupport::Unknown);
+            let next = recovery_attempt::next_epoch(&directory).ok();
+            // A first import has no launch attempt to match. Its qualified
+            // catalog must work both before and after the user PATH warms.
+            // Later attempts only trust support for the exact launch.
+            let support = if record.adopt_on_open && next == Some(1) {
+                self.import_recovery_support(&native.agent, &native.native_id)
+            } else {
+                self.recovery_launch(&record.title, record.cwd.as_deref(), native.clone(), true)
+                    .ok()
+                    .and_then(|launch| {
+                        recovery_attempt::matching_support(&directory, &native, &launch.encoded)
+                            .ok()
+                    })
+            }
+            .unwrap_or(RecoverySupport::Unknown);
             return Ok(SessionRecovery {
                 id: id.clone(),
                 home,
                 current_run: None,
-                next_attempt_epoch: recovery_attempt::next_epoch(&directory)
-                    .ok()
-                    .map(|epoch| epoch.to_string()),
+                next_attempt_epoch: next.map(|epoch| epoch.to_string()),
                 execution: if ended {
                     Execution::Ended
                 } else {

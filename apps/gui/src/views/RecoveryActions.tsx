@@ -69,12 +69,13 @@ function RecoverySurface({ row, home, onOpened, inComposer }: { row: SessionRow;
     else if (action) void current.current.recovery.act();
   };
   const words = {
-    quiet:'', connecting:gui.recovery_pill_connecting, continuing:gui.recovery_pill_continuing,
+    quiet:'', readonly:gui.chat_readonly, connecting:gui.recovery_pill_connecting, continuing:gui.recovery_pill_continuing,
     opening:gui.web_opening_here, ended:gui.term_over, unconfirmed:gui.recovery_pill_unconfirmed,
     failed:gui.recovery_pill_failed, directory:gui.recovery_pill_directory, unsupported:gui.recovery_pill_unsupported,
   };
   const whole = presentation.state === 'failed' && (recovery.problem || pickerError) ? gui.recovery_pill_unsupported : words[presentation.state];
   const actionWord = presentation.action === 'directory' ? gui.recovery_choose_directory
+    : presentation.action === 'check' ? gui.recovery_check
     : presentation.action === 'new_shell' ? gui.dial_new_terminal : gui.region_retry;
   useEffect(() => {
     if (presentation.state === 'quiet') return;

@@ -1,8 +1,8 @@
 import type { SessionRecovery } from '@/api';
 
 export type RecoveryRelationship = {
-  state: 'quiet' | 'connecting' | 'continuing' | 'opening' | 'ended' | 'unconfirmed' | 'failed' | 'directory' | 'unsupported';
-  action: 'retry' | 'refresh' | 'new_shell' | 'directory' | null;
+  state: 'quiet' | 'connecting' | 'continuing' | 'opening' | 'ended' | 'unconfirmed' | 'failed' | 'directory' | 'unsupported' | 'readonly';
+  action: 'retry' | 'refresh' | 'new_shell' | 'directory' | 'check' | null;
 };
 type Facts = {
   kind: string;
@@ -36,6 +36,9 @@ export function recoveryRelationship(facts: Facts): RecoveryRelationship {
     ? { state: 'failed', action: 'refresh' } : { state: 'quiet', action: null };
   if (offer.execution !== 'ended') return { state: 'unconfirmed', action: 'refresh' };
   if (offer.action === 'new_shell') return { state: 'ended', action: available && ready ? 'new_shell' : null };
+  if (kind === 'observe' && offer.action === 'adopt' && !outcome && !offer.previous) {
+    return { state: 'readonly', action: ready && available ? 'check' : null };
+  }
   return { state: 'unsupported', action: retry };
 }
 
