@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
-import {listAtHome, listReadingAt} from './lib/list-scroll-position.mjs';
+import {listAtHome, listFocusVisible, listReadingAt} from './lib/list-scroll-position.mjs';
 
 export function checkListScrollAnchor() {
   const before = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const styleBefore = Object.getOwnPropertyDescriptor(globalThis, 'getComputedStyle');
+  let padding = {scrollPaddingTop: '0px', scrollPaddingBottom: '0px'};
+  Object.defineProperty(globalThis, 'getComputedStyle', {configurable: true, value: () => padding});
   const row = (id, top, bottom) => ({dataset: {sideRow: `session-${id}`}, getBoundingClientRect: () => ({top, bottom})});
   const visible = row(439, 82, 146);
   const staleEnd = row(984, 35000, 35064);
   const above = row(438, 18, 80);
   const below = row(451, 844, 908);
   let rows = [staleEnd];
-  const group = row('pin', 80, 124);
+  const group = {...row('pin', 80, 124), getAttribute: () => 'pin'};
   const port = {scrollTop: 30000, getBoundingClientRect: () => ({top: 80, bottom: 844}),
     querySelector: () => group, querySelectorAll: () => rows};
   const document = {activeElement: group, querySelector: () => port};
@@ -35,6 +38,14 @@ export function checkListScrollAnchor() {
     assert.equal(listAtHome(), false, 'Home focus at an old scroll origin is not enough');
     port.scrollTop = 0;
     assert.equal(listAtHome(), true);
+    padding = {scrollPaddingTop: '80px', scrollPaddingBottom: '0px'};
+    assert.equal(listAtHome(), false, 'a focused group intersecting only the covered header area is not visible');
+    group.getBoundingClientRect = () => ({top: 160, bottom: 204});
+    assert.equal(listAtHome(), true);
+    assert.equal(listFocusVisible({group: 'pin'}), true);
+    padding = {scrollPaddingTop: '80px', scrollPaddingBottom: '650px'};
+    assert.equal(listFocusVisible({group: 'pin'}), false, 'the footer occlusion is respected too');
+    padding = {scrollPaddingTop: '0px', scrollPaddingBottom: '0px'};
     document.activeElement = null;
     assert.equal(listAtHome(), false, 'Home must still move keyboard focus');
     document.activeElement = group;
@@ -43,6 +54,8 @@ export function checkListScrollAnchor() {
   } finally {
     if (before) Object.defineProperty(globalThis, 'document', before);
     else delete globalThis.document;
+    if (styleBefore) Object.defineProperty(globalThis, 'getComputedStyle', styleBefore);
+    else delete globalThis.getComputedStyle;
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

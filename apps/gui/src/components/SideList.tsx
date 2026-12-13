@@ -656,7 +656,7 @@ function VirtualSideEntries({ entries, render, tabEntry }: {
       break;
     }
   }
-  const rows = useVirtualRows(entries, entry => entry.key, estimatedHeight, {retainedKey: tabEntry});
+  const rows = useVirtualRows(entries, entry => entry.key, estimatedHeight, {retainedKey: tabEntry, scrollPadding: true});
   useLayoutEffect(() => {
     const { body, virtualizer } = rows;
     const scroller = virtualizer.scrollElement;

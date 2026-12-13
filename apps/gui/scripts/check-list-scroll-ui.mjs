@@ -5,7 +5,7 @@ import {basename, join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createServer} from 'vite';
 import {chromium, webkit} from 'playwright-core';
-import {listAtHome, listReadingAt} from './lib/list-scroll-position.mjs';
+import {listAtHome, listFocusVisible, listReadingAt} from './lib/list-scroll-position.mjs';
 import {checkListScrollAnchor} from './check-list-scroll-anchor.mjs';
 
 checkListScrollAnchor();
@@ -186,10 +186,14 @@ try {
     await page.locator('[data-side-row="session-0"] [data-side-open]').focus();
     assert(await page.locator('[data-side-row]').count() < 40, 'the long side list only mounts nearby rows');
     await page.keyboard.press('End');
-    await page.waitForFunction(() => document.activeElement?.closest('[data-side-row]')?.getAttribute('data-side-row') === 'session-999');
+    await page.waitForFunction(listFocusVisible, {row: 'session-999'});
     await page.keyboard.press('ArrowUp');
-    await page.waitForFunction(() => document.activeElement?.closest('[data-side-row]')?.getAttribute('data-side-row') === 'session-998');
+    await page.waitForFunction(listFocusVisible, {row: 'session-998'});
     await page.keyboard.press('Home');
+    await page.waitForFunction(listAtHome);
+    await page.keyboard.press('ArrowDown');
+    await page.waitForFunction(listFocusVisible, {row: 'session-0'});
+    await page.keyboard.press('ArrowUp');
     await page.waitForFunction(listAtHome);
     assert(await page.locator('[data-side-row]').count() < 40, 'jumping between the ends keeps the list virtual');
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -247,6 +251,7 @@ try {
         const view = port?.getBoundingClientRect();
         const active = document.activeElement;
         return {scrollTop: port?.scrollTop, viewport: view && {top: view.top, bottom: view.bottom},
+          scrollPadding: port && {top: getComputedStyle(port).scrollPaddingTop, bottom: getComputedStyle(port).scrollPaddingBottom},
           focusedRow: active?.closest('[data-side-row]')?.getAttribute('data-side-row'),
           focusedGroup: active?.getAttribute('data-side-group'),
           mounted: [...(port?.querySelectorAll('[data-side-row]') ?? [])].map(row => {
