@@ -304,6 +304,36 @@ impl Codex {
         .map_err(|error| error.to_string())
     }
 
+    /// A qualifying probe requires the real coordination file even when the
+    /// writer file has disappeared. Absence alone is never an observed release.
+    pub(crate) fn import_writer_owned(&self, uuid: &str) -> Result<bool, String> {
+        if uuid.len() != 36
+            || uuid.bytes().enumerate().any(|(at, byte)| {
+                if [8, 13, 18, 23].contains(&at) {
+                    byte != b'-'
+                } else {
+                    !byte.is_ascii_hexdigit()
+                }
+            })
+        {
+            return Err("Invalid Codex writer identity".into());
+        }
+        let directory = self.root.join("thread-writer-locks");
+        let coordination =
+            std::fs::File::open(directory.join(".coordination.lock")).map_err(|e| e.to_string())?;
+        coordination.try_lock_shared().map_err(|e| e.to_string())?;
+        let file = match std::fs::File::open(directory.join(format!("{uuid}.lock"))) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.to_string()),
+        };
+        match file.try_lock_shared() {
+            Ok(()) => Ok(false),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(true),
+            Err(std::fs::TryLockError::Error(error)) => Err(error.to_string()),
+        }
+    }
+
     /// The rollout behind a lossy khor leaf, by name alone.
     fn rollout_of_leaf(&self, leaf: &str) -> Option<PathBuf> {
         self.rollouts().into_iter().map(|r| r.path).find(|p| {
