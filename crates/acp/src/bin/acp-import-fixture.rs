@@ -23,6 +23,17 @@ fn main() {
             .unwrap();
         writeln!(log, "{}", request).unwrap();
         let result = match method {
+            "initialize" if mode == "missing-adapter" => return,
+            "initialize" if mode == "catalog-login" => {
+                println!(
+                    "{}",
+                    json!({"jsonrpc":"2.0","id":request["id"],
+                    "error":{"code":-32000,"message":"Sign in before discovering sessions"}})
+                );
+                std::io::stdout().flush().unwrap();
+                continue;
+            }
+            "session/list" if mode == "catalog-disconnect" => return,
             "initialize" => {
                 let mut caps =
                     json!({"loadSession":true,"sessionCapabilities":{"list":{},"resume":{}}});

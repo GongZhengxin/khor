@@ -1,0 +1,130 @@
+//! Reading a catalog or opening a preview must not install the registry entry.
+//! Explicit creation and recovery continue to use the ordinary launch policy.
+use super::{AgentSpec, Node, native_history_agent, stored};
+use khor_acp::{SessionCatalog, session_catalog::CatalogProbe};
+use serde_json::{Value, json};
+
+fn registry_runner(spec: &AgentSpec) -> bool {
+    spec.command == "npx"
+        && spec.args.first().is_some_and(|arg| arg == "-y")
+        && (native_history_agent(spec).is_some()
+            || crate::agent_registry::KNOWN
+                .iter()
+                .any(|known| known.spec().as_ref() == Some(spec)))
+}
+
+fn read_only_command(spec: &AgentSpec, launch: String) -> Result<String, String> {
+    if !registry_runner(spec) {
+        return Ok(launch);
+    }
+    let mut command: Value = serde_json::from_str(&launch).map_err(|e| e.to_string())?;
+    let args = command["args"]
+        .as_array_mut()
+        .ok_or("Invalid adapter arguments")?;
+    // Node::agent_launch can prepend npm options. Keep the execution path,
+    // environment, platform omissions and the provider's own arguments.
+    let yes = args
+        .iter()
+        .position(|arg| arg == "-y")
+        .ok_or("Invalid registry command")?;
+    args[yes] = json!("--no");
+    args.retain(|arg| arg != "--prefer-offline");
+    args.insert(0, json!("--offline"));
+    serde_json::to_string(&command).map_err(|e| e.to_string())
+}
+
+pub(crate) fn history_command(spec: &AgentSpec) -> Result<String, String> {
+    read_only_command(spec, Node::agent_launch(spec)?)
+}
+
+async fn local_catalog(node: &Node, native: &'static str) -> Result<SessionCatalog, String> {
+    let root = node.root().to_path_buf();
+    tokio::task::spawn_blocking(move || stored::catalog(&root, native))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub(super) struct Discovery {
+    pub catalog: SessionCatalog,
+    pub verified_adapter: bool,
+}
+
+impl Discovery {
+    async fn local(node: &Node, native: &'static str) -> Result<Self, String> {
+        Ok(Self {
+            catalog: local_catalog(node, native).await?,
+            verified_adapter: false,
+        })
+    }
+
+    pub async fn list(node: &Node, spec: &AgentSpec) -> Result<Self, String> {
+        let command = history_command(spec);
+        let native = native_history_agent(spec);
+        if let Some(provider) = native
+            && (command.is_err() || crate::agent_fleet::program(provider).is_none())
+        {
+            return Self::local(node, provider).await;
+        }
+        let probe = tokio::time::timeout(
+            std::time::Duration::from_secs(28),
+            khor_acp::session_catalog::probe_catalog(&command?, None),
+        )
+        .await
+        .map_err(|_| "The agent did not finish listing within 28 seconds".to_owned())?
+        .map_err(|error| error.said().to_owned())?;
+        match probe {
+            CatalogProbe::Unavailable(error) => {
+                // A cold npx cache has no executable. Only the audited
+                // native reader is allowed to answer in its place.
+                if let Some(provider) = native.filter(|_| registry_runner(spec)) {
+                    let local = Self::local(node, provider).await?;
+                    if !local.catalog.sessions.is_empty() {
+                        return Ok(local);
+                    }
+                }
+                Err(error.said().to_owned())
+            }
+            CatalogProbe::Available {
+                catalog,
+                agent_name,
+                agent_version,
+            } => {
+                let verified_adapter = match (agent_name, agent_version) {
+                    (Some(name), Some(version)) if registry_runner(spec) => spec
+                        .args
+                        .get(1)
+                        .is_some_and(|pin| pin == &format!("{name}@{version}")),
+                    _ => false,
+                };
+                Ok(Self {
+                    catalog,
+                    verified_adapter,
+                })
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_and_preview_cannot_install_a_registry_package() {
+        let spec = crate::agent_registry::builtin("codex-acp")
+            .unwrap()
+            .spec()
+            .unwrap();
+        let launch = json!({"command":"npx","args":["--omit=optional","--prefer-offline","-y",spec.args[1]],"env":{"CODEX_PATH":"fixed"}});
+        let result: Value =
+            serde_json::from_str(&read_only_command(&spec, launch.to_string()).unwrap()).unwrap();
+        assert_eq!(
+            result["args"],
+            json!(["--offline", "--omit=optional", "--no", spec.args[1]])
+        );
+        assert_eq!(result["env"], launch["env"]);
+        let custom = AgentSpec::from_argv(&["tool".into(), "-y".into()]).unwrap();
+        let input = json!({"command":"tool","args":["-y"]}).to_string();
+        assert_eq!(read_only_command(&custom, input.clone()).unwrap(), input);
+    }
+}

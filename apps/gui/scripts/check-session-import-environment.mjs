@@ -295,6 +295,10 @@ async function checkProfile(browser, usage, profile) {
       const reader = custom?'unlisted-tool':'gemini';
       for (const agent of custom?['unlisted-tool']:['npx','gemini','opencode'])
         assert(calls.some(c=>c.agent===agent && c.method==='session/list'),agent);
+      for (const call of calls.filter(c=>c.agent==='npx')) {
+        assert(call.args.includes('--offline') && call.args.includes('--no'));
+        assert(!call.args.includes('-y') && !call.args.includes('--prefer-offline'));
+      }
       assert(calls.some(c=>c.agent===reader && c.method==='_session/read'));
       assert(calls.every(c=>['initialize','session/list'].includes(c.method) ||
         (c.agent===reader && c.method==='_session/read')),'unexpected provider method '+JSON.stringify(calls));

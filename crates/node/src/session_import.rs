@@ -6,7 +6,9 @@ use khor_core::{ObservationNamespace, recovery::RecoveryExecution};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+mod discovery;
 mod external_owner;
+pub(crate) use discovery::history_command;
 mod stored;
 
 type ImportSources = std::collections::HashMap<(String, String), SessionId>;
@@ -462,27 +464,11 @@ impl Node {
         lock.try_lock()
             .map_err(|_| "This source is already refreshing its catalog".to_owned())?;
         let spec = self.agent_or_refuse(agent)?;
-        let command = Self::agent_launch(&spec);
-        // Desktop apps can keep valid shared history without installing a
-        // global CLI. A qualified native reader needs no process or login.
-        // Its catalog grants read-only observation, never load/resume/fork.
-        let local = native_history_agent(&spec)
-            .filter(|native| command.is_err() || crate::agent_fleet::program(native).is_none());
-        let mut catalog = if let Some(native) = local {
-            let root = self.root().to_path_buf();
-            tokio::task::spawn_blocking(move || stored::catalog(&root, native))
-                .await
-                .map_err(|error| error.to_string())??
-        } else {
-            tokio::time::timeout(
-                std::time::Duration::from_secs(28),
-                khor_acp::session_catalog(&command?, None),
-            )
-            .await
-            .map_err(|_| "The agent did not finish listing within 28 seconds".to_owned())?
-            .map_err(|error| error.said().to_owned())?
-        };
-        let external_owners = if local.is_none() && catalog.capabilities.list {
+        let discovery::Discovery {
+            mut catalog,
+            verified_adapter,
+        } = discovery::Discovery::list(self, &spec).await?;
+        let external_owners = if verified_adapter && catalog.capabilities.list {
             if let Some(native) = external_owner::audited(agent, &spec) {
                 // The two exact audited upstream pins exclude archived rows
                 // by default. Do not apply this fact to older or custom argv.

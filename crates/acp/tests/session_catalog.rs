@@ -212,3 +212,43 @@ async fn refused_or_interrupted_recovery_retries_the_exact_native_identity_witho
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[tokio::test]
+async fn only_startup_failure_can_fall_back_to_a_read_only_native_catalog() {
+    use khor_acp::{
+        session_catalog::{probe_catalog, CatalogProbe},
+        Refusal,
+    };
+    for mode in [
+        "missing-adapter",
+        "catalog-login",
+        "catalog-disconnect",
+        "catalog-ok",
+    ] {
+        let (root, command) = fixture(mode);
+        let result = timeout(Duration::from_secs(10), probe_catalog(&command, None))
+            .await
+            .unwrap();
+        match mode {
+            "missing-adapter" => assert!(
+                matches!(result, Ok(CatalogProbe::Unavailable(_))),
+                "{result:?}"
+            ),
+            "catalog-login" => assert!(matches!(result, Err(Refusal::Login(_))), "{result:?}"),
+            "catalog-disconnect" => assert!(result.is_err(), "{result:?}"),
+            _ => match result.unwrap() {
+                CatalogProbe::Available {
+                    catalog,
+                    agent_name,
+                    agent_version,
+                } => {
+                    assert_eq!(agent_name.as_deref(), Some("arbitrary-provider"));
+                    assert_eq!(agent_version.as_deref(), Some("fixture"));
+                    assert_eq!(catalog.sessions.len(), 2);
+                }
+                _ => panic!("lost a live catalog"),
+            },
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+}

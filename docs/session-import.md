@@ -4,7 +4,11 @@ The GUI and `khor import` read the catalog on the selected machine. Opening
 the sidebar reads its snapshots and refreshes stale or unqueried detected
 sources. A manual refresh also asks explicitly registered providers. The
 ACP path uses `initialize` and paginated `session/list`. Discovery never
-creates, loads or resumes a conversation.
+creates, loads or resumes a conversation. For bundled registry entries,
+catalog discovery and preview use npx in offline, no-install mode. A cold
+cache with a supported local history can still yield read-only rows.
+Authentication and post-initialize list failures stay visible. Explicit
+session creation uses the ordinary launch policy.
 
 Claude, Codex and DeepSeek Harness also have native history readers. When the
 corresponding CLI or adapter launcher is missing, a recognized local store
@@ -28,8 +32,11 @@ import publishes an observation. No automatic fork or takeover takes place.
 A provider can separately offer a fork to an explicit CLI request.
 
 Absence from a process scan is never proof that a session is unhosted. ACP v1
-does not provide a universal host-occupancy query. Existing positive lifecycle
-evidence and Journal reservations remain authoritative. Consequently, a
+does not provide a universal host-occupancy query. For the audited Codex and Claude pins, the launch and the agent's
+reported name and version must match. The execution home must witness the
+original writer or process and prove its release before offering adoption.
+See [the lifecycle checks](code-quality/RC43-ACP-ACCEPTANCE.md). Existing
+positive lifecycle evidence and Journal reservations remain authoritative. Consequently, a
 provider may list history yet offer no admissible import action. Optional
 archive/fork support is not inferred from its brand or protocol suffix.
 
@@ -87,6 +94,7 @@ synthetic. The test checks the following profiles.
 | CLI without npx | Codex executable detected, local history readable without launching the CLI |
 | Adapters | ACP read, native fallback for list-only Codex and a list-only provider with no reader |
 | Custom registration | An executable outside the known inventory registered through `khor agents add` |
+| Faults | Authentication refusal, disconnect, concurrent admission and retry with the same source |
 
 The wire tests round-trip read requests for both ordinary journals and
 read-only caches, including a first read without a generation.
