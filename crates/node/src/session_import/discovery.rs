@@ -70,13 +70,26 @@ impl Discovery {
             khor_acp::session_catalog::probe_catalog(&command?, None),
         )
         .await
-        .map_err(|_| "The agent did not finish listing within 28 seconds".to_owned())?
-        .map_err(|error| error.said().to_owned())?;
-        match probe {
+        .map_err(|_| "The agent did not finish listing within 28 seconds".to_owned())?;
+        Self::from_probe(node, spec, probe).await
+    }
+
+    /// Only a pre-initialize unavailable transport can use a qualified local
+    /// reader. Authentication/version refusals and every post-handshake error
+    /// remain errors, even if the same home has readable native history.
+    pub(super) async fn from_probe(
+        node: &Node,
+        spec: &AgentSpec,
+        probe: Result<CatalogProbe, khor_acp::Refusal>,
+    ) -> Result<Self, String> {
+        match probe.map_err(|error| error.said().to_owned())? {
             CatalogProbe::Unavailable(error) => {
-                // A cold npx cache has no executable. Only the audited
-                // native reader is allowed to answer in its place.
-                if let Some(provider) = native.filter(|_| registry_runner(spec)) {
+                // A native CLI can be installed yet fail before a handshake,
+                // just as a cold npx cache can have no adapter executable.
+                // Qualification comes from the exact launch, never its label.
+                if let Some(provider) = native_history_agent(spec)
+                    .filter(|_| matches!(&error, khor_acp::Refusal::Wont(_)))
+                {
                     let local = Self::local(node, provider).await?;
                     if !local.catalog.sessions.is_empty() {
                         return Ok(local);

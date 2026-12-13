@@ -162,6 +162,109 @@ mod tests {
             .build()
             .unwrap();
         runtime.block_on(async {
+            // Exercise the same post-probe policy used by Discovery::list,
+            // with the real DSH v4 reader and this worker's isolated home.
+            // The actual stdio classifier's startup/auth/version boundary is
+            // separately covered by acp/tests/session_catalog.rs.
+            use super::super::discovery::Discovery;
+            use khor_acp::session_catalog::CatalogProbe;
+            let dsh_spec = crate::agent_registry::builtin("dsh")
+                .unwrap()
+                .spec()
+                .unwrap();
+            let fallback = Discovery::from_probe(
+                &node,
+                &dsh_spec,
+                Ok(CatalogProbe::Unavailable(khor_acp::Refusal::Wont(
+                    "native launcher failed before initialize".into(),
+                ))),
+            )
+            .await
+            .unwrap();
+            assert!(!fallback.verified_adapter);
+            assert_eq!(fallback.catalog.sessions.len(), 1);
+            assert_eq!(fallback.catalog.sessions[0].id, dsh_id);
+            assert_eq!(fallback.catalog.sessions[0].cwd, root);
+            let capabilities = &fallback.catalog.capabilities;
+            assert!(
+                capabilities.list
+                    && !capabilities.read
+                    && !capabilities.load
+                    && !capabilities.resume
+                    && !capabilities.fork
+                    && !capabilities.archive,
+                "native fallback supplies a local catalog, never ACP execution/read capability"
+            );
+            for error in [
+                khor_acp::Refusal::Login("explicit authentication refusal".into()),
+                khor_acp::Refusal::Version("unsupported protocol version".into()),
+                khor_acp::Refusal::Wont("session/list failed after initialize".into()),
+                khor_acp::Refusal::Wont("transport disconnected after initialize".into()),
+            ] {
+                let said = error.said().to_owned();
+                let result = Discovery::from_probe(&node, &dsh_spec, Err(error)).await;
+                assert!(
+                    matches!(result,Err(message) if message==said),
+                    "a protocol refusal cannot read through another source"
+                );
+            }
+            for error in [khor_acp::Refusal::Login("authentication is not unavailable".into()),
+                khor_acp::Refusal::Version("version is not unavailable".into())] {
+                assert!(Discovery::from_probe(&node,&dsh_spec,Ok(CatalogProbe::Unavailable(error))).await.is_err(),
+                    "even an incorrectly classified refusal must not bypass authentication/version boundaries");
+            }
+            let mut other_profile=dsh_spec.clone();other_profile.args.push("--different-account".into());
+            assert!(Discovery::from_probe(&node,&other_profile,Ok(CatalogProbe::Unavailable(
+                khor_acp::Refusal::Wont("other profile unavailable".into())
+            ))).await.is_err(),"a different launch/account profile cannot use this native reader");
+            let directory=root.join(".dsh/sessions");let hidden=root.join(".dsh/sessions-unavailable");
+            std::fs::rename(&directory,&hidden).unwrap();
+            let empty=Discovery::from_probe(&node,&dsh_spec,Ok(CatalogProbe::Unavailable(
+                khor_acp::Refusal::Wont("original startup failure".into())
+            ))).await;
+            std::fs::rename(&hidden,&directory).unwrap();
+            assert!(matches!(empty,Err(error) if error=="original startup failure"),
+                "an empty fallback cannot hide the original startup failure");
+            let custom = crate::AgentSpec::from_argv(&[
+                "unrelated-dsh".into(),
+                "--profile".into(),
+                "acp".into(),
+            ])
+            .unwrap();
+            assert!(
+                Discovery::from_probe(
+                    &node,
+                    &custom,
+                    Ok(CatalogProbe::Unavailable(khor_acp::Refusal::Wont(
+                        "custom launcher unavailable".into()
+                    ),))
+                )
+                .await
+                .is_err(),
+                "a similar display/command name cannot select DSH history"
+            );
+            let available = Discovery::from_probe(
+                &node,
+                &dsh_spec,
+                Ok(CatalogProbe::Available {
+                    catalog: SessionCatalog {
+                        capabilities: CatalogCapabilities {
+                            list: true,
+                            ..Default::default()
+                        },
+                        sessions: vec![],
+                    },
+                    agent_name: Some("DSH".into()),
+                    agent_version: Some("fixture".into()),
+                }),
+            )
+            .await
+            .unwrap();
+            assert!(
+                available.catalog.sessions.is_empty(),
+                "a successful empty ACP catalog stays authoritative"
+            );
+
             for (agent, native, title, vendor) in [
                 ("codex-acp", codex_id, "Codex desktop title", "codex"),
                 ("claude-acp", claude_id, "Claude native title", "claude"),
