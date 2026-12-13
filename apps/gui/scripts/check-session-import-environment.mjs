@@ -84,7 +84,7 @@ async function checkProfile(browser, usage, profile) {
   for (const name of ['.claude','.codex']) rmSync(join(home,name),{recursive:true,force:true});
   for (const name of ['khor','bridge']) copyFileSync(join(target,binary(name)),join(root,binary(name)));
   const {files,rows,customCommand} = installSources(home,profile);
-  const custom = profile==='custom';
+  const custom = profile==='custom'||profile==='faults';
   if (custom) {
     // Exercise registration via the CLI. This may itself ask for a catalog.
     execFileSync(join(root,binary('khor')),['agents','add','custom-work','--',customCommand,'--acp'],
@@ -141,11 +141,14 @@ async function checkProfile(browser, usage, profile) {
     if (preview) assert.equal(await region.locator('[data-composer-column]').count(),0);
     else await region.locator('[data-chat-readonly]:visible').first().waitFor();
     assert.equal(await region.locator('[data-chat-input], [data-composer-column] :is(textarea,input,[contenteditable=true])').count(),0);
+    assert.equal(await region.locator('[data-notice-raw]').count(),0,'readonly history displayed raw startup noise');
+    assert.equal(await region.getByRole('button',{name:/Fixture login|登录|原始消息|导出/}).count(),0,
+      'an advertised login method is not an authentication failure');
   };
   try {
     const fleet = (await bridge.api('session_import',{home:bridge.home,action:{kind:'inventory'}})).value;
     const codex = fleet.agents.find(agent=>agent.id==='codex');
-    assert.equal(codex.road,({empty:null,custom:null,desktop:null,cli:'builtin',adapters:'registry-acp'})[profile]);
+    assert.equal(codex.road,({empty:null,custom:null,faults:null,desktop:null,cli:'builtin',adapters:'registry-acp'})[profile]);
     assert.equal(!!codex.program,profile==='cli'||profile==='adapters');
     assert.equal(!!codex.config,profile!=='empty'&&!custom);
     assert.equal(fleet.runner,profile==='adapters'?'npx':null);
@@ -158,13 +161,30 @@ async function checkProfile(browser, usage, profile) {
       // A manually registered command can be absent from automatic detection.
       await page.locator('[data-import-detect]:enabled').click();
       await page.locator('[data-import-detected-agent="custom-work"]').click();
-      const refreshed = page.waitForResponse(res => {
+      const refreshCustom = () => page.waitForResponse(res => {
         const req = res.request();
         if (req.method()!=='POST' || commandPath(req.url())!=='/session_import') return false;
         const {action} = req.postDataJSON();
         return action.kind==='refresh' && action.agent==='custom-work';
       });
-      await page.locator('[data-import-refresh]').click();
+      if (profile==='faults') {
+        for (const fault of ['list-login','list-disconnect']) {
+          writeFileSync(join(home,'fault'),fault);
+          const failed = refreshCustom();
+          await page.locator('[data-import-refresh]:enabled').click();
+          assert(!(await failed).ok(),'fault must cross the real Rust boundary');
+          await page.locator('[data-import-refresh]:enabled').waitFor();
+          const catalog = await bridge.catalog();
+          assert.equal(catalog.agents.find(agent=>agent.agent==='custom-work')?.status,'failed');
+          assert.equal((await bridge.sessions()).length,0);
+          assert.equal(await page.locator('[data-import-row]').count(),0);
+          // Failure must be visible as a failed source, not a successful empty catalog.
+          await page.locator('[data-import-sidebar] details summary').waitFor();
+        }
+        rmSync(join(home,'fault'));
+      }
+      const refreshed = refreshCustom();
+      await page.locator('[data-import-refresh]:enabled').click();
       assert((await refreshed).ok());
     }
     if (profile==='empty') {
@@ -195,9 +215,48 @@ async function checkProfile(browser, usage, profile) {
       }
       assert.equal((await bridge.sessions()).length,0,'preview or selection admitted a session');
       assert(!actions.some(a=>['apply','observe'].includes(a.kind)));
+      if (profile==='faults') {
+        for (const fault of ['read-login','read-disconnect']) {
+          writeFileSync(join(home,'fault'),fault);
+          const failed = page.waitForResponse(res=>commandPath(res.url())==='/session_import' &&
+            res.request().postDataJSON()?.action?.kind==='observe');
+          await page.locator('[data-import-confirm]:enabled').click();
+          assert(!(await failed).ok());
+          await page.locator('[data-import-confirm]:enabled').waitFor();
+          const alert=page.locator('[data-import-sidebar] [role="alert"]');
+          await alert.filter({hasText:'Custom history'}).waitFor();
+          assert.match(await alert.innerText(),/Custom history: .+/,'failure needs a source and a visible reason');
+          if(fault==='read-login')assert.match(await alert.innerText(),/fixture read-login/);
+          assert.equal(await row('opaque-session').locator('[data-import-select]').getAttribute('aria-pressed'),'true',
+            'failed batch must preserve the selected source for retry');
+          assert.equal((await bridge.sessions()).length,0,'failed import admitted a row');
+        }
+        rmSync(join(home,'fault'));
+        // Two callers contend at the real source admission lock. The loser
+        // must not create a row, a second reader or a writable connection.
+        writeFileSync(join(home,'fault'),'read-hold');
+        const params={home:bridge.home,action:{kind:'preview',agent:'custom-work',native_id:'opaque-session'}};
+        const reading=bridge.api('session_import',params).then(value=>({value}),error=>({error}));
+        try {
+          const until=Date.now()+5000;
+          while(!existsSync(join(home,'read-held'))) {
+            assert(Date.now()<until,'synthetic read did not reach its controlled barrier');
+            await new Promise(resolve=>setTimeout(resolve,20));
+          }
+          const before=readFileSync(methods,'utf8');
+          await assert.rejects(bridge.api('session_import',params),/already changing/);
+          assert.equal(readFileSync(methods,'utf8'),before,'contender launched another provider operation');
+          assert.equal((await bridge.sessions()).length,0);
+        } finally {rmSync(join(home,'fault'),{force:true});}
+        const finished=await reading;
+        if(finished.error)throw finished.error;
+        assert.equal(finished.value.kind,'previewed');
+      }
       await page.locator('[data-import-confirm]').click();
       for (const {id} of rows) await page.locator('[data-import-row*="'+id+'"][data-import-intent="open"]').waitFor();
-      assert.deepEqual(actions.filter(a=>a.kind==='observe').map(a=>a.native_id).sort(),rows.map(r=>r.id).sort());
+      assert.equal(await page.locator('[data-import-sidebar] [role="alert"]').count(),0,'successful retry kept an obsolete failure');
+      assert.deepEqual(actions.filter(a=>a.kind==='observe').map(a=>a.native_id).sort(),
+        [...rows.map(r=>r.id),...(profile==='faults'?['opaque-session','opaque-session']:[])].sort());
       assert(!actions.some(a=>a.kind==='apply'));
       const device = bridge.home;
       await close();
@@ -254,7 +313,7 @@ let usage;
 try {
   usage = await fakeUsage();
   const failures = [];
-  for (const profile of ['empty','desktop','cli','adapters','custom']) {
+  for (const profile of ['empty','desktop','cli','adapters','custom','faults']) {
     // Give each machine its own browser process as well as its own bridge.
     const browser = await (process.env.IMPORT_ENGINE==='webkit' ? webkit.launch() : chromium.launch({channel}));
     try { await checkProfile(browser,usage,profile); }
