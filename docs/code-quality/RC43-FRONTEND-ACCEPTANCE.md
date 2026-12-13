@@ -64,3 +64,9 @@ Tauri2.11.5的get_webview_window/webview_windows只返回单webview窗口；主�
 macos26 GUI runner执行：`python3 apps/gui/scripts/native-update-admission-probe/run.py --out "$RUNNER_TEMP/update-admission"`。独立Tauri/Wry主线程程序含真实WK浏览子视图，编译原生产UpdateAdmission、native-main helper与gui-core类型，覆盖主窗口不漏、旧settings、未关闭code编辑器、main未保存、实际5秒超时及失败/成功许可释放后的重试。无产品安装、签名、升级下载或账号；WK文档内的checkpoint数组是受控状态，不冒充生产React lifecycle或真实安装更新。反例、依赖、结果边界见该probe目录README。
 
 本机仅Rustfmt解析／格式、Python语法与Tauri2.11.5源码API核对；未编译或执行原生程序，必须由构建机运行。旧查找与枚举可各用负控开关在证据目录的源码副本恢复，预期失败；不改产品checkout或已安装App。
+
+## 接管时首次 Enter 的复核
+
+未收到agent握手时禁发保持原样：Enter仍表示发送意图，阻止换行后say在任何草稿提交／清空前返回false；不会排队或在ready时自动发送。`npm run acp -- --startup-only`新增1482/390受控迟到握手：精确草稿与空白保留、0写入且不画成已发送，握手后仍0写入，只有再次明确Enter才向同一session发送一次。没有产品键盘／自动发送改动。既有replicated-drafts检查再补失败后显式retry及旧回执不消费较新输入的断言。
+
+私有Codex失败截图中草稿仍在编辑器，接管完成后按钮已可用；该现象不能归类为输入数据丢失。早期历史缺口由首次导入的replay/load边界负责，与键盘是否接收发送意图分开验证；9865176e4的修复仍须真实候选构建确认，本批没有改ACP恢复／数据路径。

@@ -390,7 +390,7 @@ try {
     };
   };
 
-  const look = async ({ scheme, motion, frames: override, paste = false, openTools = false, send = false, startup = false, authentication = false, width = WIDE }) => {
+  const look = async ({ scheme, motion, frames: override, paste = false, openTools = false, send = false, startup = false, authentication = false, readiness = false, width = WIDE }) => {
     const feed = override ?? frames;
     const ctx = await browser.newContext({
       viewport: { width, height: 900 },
@@ -440,6 +440,7 @@ try {
       r.fulfill({ contentType: "application/json", body: "null" });
     });
     let served = false, admittedLease;
+    const lateFrames=[];
     const uploads = [];
     await page.route(/\/chat_put\?/, async route => {
       const query = new URL(route.request().url()).searchParams;
@@ -455,6 +456,7 @@ try {
     });
     await routeCanonicalChat(page, {ids: ['gui/acp-gate'], onOpen: (_id, lease) => {admittedLease = lease;}, takeFrames: () => {
       if(auth)return auth.takeFrames();
+      if(lateFrames.length)return lateFrames.splice(0);
       if (served) return [];served = true;return feed;
     }});
     await page.goto(`http://localhost:${PORT}/?bridge=${PORT}`, { waitUntil: "load" });
@@ -516,6 +518,21 @@ try {
         page.locator("[data-chat-send]:not([inert], [inert] *)").click(),
       ]);
     }
+    if(readiness){
+      const input=page.locator('[data-chat-input]:not([inert], [inert] *)');
+      const draft='  接管尚未就绪时保留首条草稿  ';
+      await input.fill(draft);assert(await page.locator('[data-chat-send]:not([inert], [inert] *)').isDisabled());
+      await input.press('Enter');
+      assert.equal(await input.inputValue(),draft,'unready Enter preserves exact text and whitespace');
+      assert.equal(sent.length,0,'unready Enter never writes a message');
+      assert.equal((await page.locator('[data-chat-scroll]:visible').innerText()).includes(draft.trim()),false,'blocked intent is not painted as sent');
+      lateFrames.push({kind:'agent',name:'reg',replays:true,images:false,embeds:false,lists:false,needs_login:false});
+      await page.waitForFunction(()=>[...document.querySelectorAll('[data-chat-send]')].some(button=>!button.closest('[inert]')&&!button.disabled));
+      assert.equal(await input.inputValue(),draft,'handshake does not clear the pending draft');
+      assert.equal(sent.length,0,'readiness never replays the blocked Enter automatically');
+      await Promise.all([page.waitForResponse('**/chat_say'),input.press('Enter')]);
+      assert.equal(sent.length,1,'another explicit Enter sends exactly once');assert.equal(sent[0].text,draft.trim());assert.equal(sent[0].id,'gui/acp-gate');
+    }
     const authenticated=auth?await checkAuthenticationRetry(page,auth):null;
     await ctx.close();
     return { ...out, errs, scheme, motion, sent, uploads, authenticated };
@@ -543,6 +560,8 @@ try {
   }
 
   for(const width of [WIDE,390]) {
+    const waiting=await look({scheme:"dark",motion:"reduce",frames:[],startup:true,readiness:true,width});
+    assert.deepEqual(waiting.errs,[]);
     const result=await look({scheme:"dark",motion:"reduce",frames:[],startup:true,authentication:true,width});
     assert.deepEqual(result.errs,[]);assert.equal(result.authenticated.attempts,2);assert.equal(result.authenticated.sends,1);
     assert.equal(result.authenticated.session,'gui/acp-gate');
