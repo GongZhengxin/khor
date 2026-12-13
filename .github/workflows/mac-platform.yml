@@ -26,7 +26,8 @@ env:
   CARGO_PROFILE_DEV_DEBUG: '0'
 jobs:
   mac-app:
-    timeout-minutes: 150
+    # Both architectures have exhausted 150 minutes on cold release builds.
+    timeout-minutes: 210
     environment: ${{ inputs.signed && 'apple-signing' || 'candidate' }}
     runs-on: ${{ inputs.runner }}
     steps:
@@ -51,6 +52,17 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ secrets.MAC_SIGNING_IDENTITY }}
         run: |
           npm ci --prefix apps/gui
+          # A cold link may have no cargo output for minutes. Never log argv
+          # or the environment of signing tools. The build owns the exit code.
+          (
+            while sleep 240 >/dev/null 2>&1; do
+              echo "Mac build after ${SECONDS}s: tool CPU-time CPU% RSS-KiB"
+              LC_ALL=C ps -Ao ucomm=,time=,%cpu=,rss= |
+                LC_ALL=C awk '$1 ~ /^(rustc|cargo|ld|clang|codesign)$/ && NF == 4'
+            done
+          ) &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true' EXIT
           python3 scripts/apple_release.py mac-build --target "$TARGET" --signed "$SIGNED"
       - id: package
         name: Preserve the signed installer before contacting Apple
