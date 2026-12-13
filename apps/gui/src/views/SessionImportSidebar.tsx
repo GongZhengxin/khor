@@ -187,7 +187,7 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
   const sideRows:SideRow[]=ordered.map(({row,group})=>{
     const sourceAgent=catalog?.agents.find(item=>item.agent===row.agent);
     const key=importRowKey(home!,row),action=admitted.current.has(key)?'open':importAction(row,sourceAgent);
-    const state=row.execution==='live'?gui.import_status_running:row.execution==='ended'?gui.recovery_ended:row.execution==='offline'?gui.import_status_offline:gui.filter_unknown;
+    const state=row.execution==='live'?gui.recovery_live:row.execution==='ended'?gui.recovery_ended:row.execution==='offline'?gui.import_status_offline:gui.filter_unknown;
     return {id:key,group,pinned:false,face:{machine:device?.face??null},mark:sessionKind('observe',row.agent),title:row.title,
       name:row.title,find:`${row.title} ${row.cwd}`,selected:previewKey===key,
       sub:!sourceAgent?.read?gui.import_read_unsupported:row.preview_on_demand?undefined:

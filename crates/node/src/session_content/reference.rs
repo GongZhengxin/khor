@@ -261,7 +261,7 @@ impl ContentLocator {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReadBinding {
     version: u8,
@@ -269,14 +269,35 @@ pub struct ReadBinding {
     reference: ContentReference,
     /// Opaque selector for one published ACP base, never part of the provider's
     /// native ID. Absence keeps pre-change bindings on legacy current/.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     journal_generation: Option<String>,
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(default)]
     observed_cache: bool,
 }
-fn is_false(value: &bool) -> bool {
-    !*value
+
+// Compact MessagePack encodes structs by position. On a first observation
+// there may be no generation yet. Emit nil in slot four before writing the
+// cache flag in slot five. Keep older three/four-slot bindings and JSON intact.
+impl Serialize for ReadBinding {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let generation = self.journal_generation.is_some()
+            || (self.observed_cache && !serializer.is_human_readable());
+        let fields = 3 + usize::from(generation) + usize::from(self.observed_cache);
+        let mut out = serializer.serialize_struct("ReadBinding", fields)?;
+        out.serialize_field("version", &self.version)?;
+        out.serialize_field("view", &self.view)?;
+        out.serialize_field("reference", &self.reference)?;
+        if generation {
+            out.serialize_field("journal_generation", &self.journal_generation)?;
+        }
+        if self.observed_cache {
+            out.serialize_field("observed_cache", &self.observed_cache)?;
+        }
+        out.end()
+    }
 }
+
 impl ReadBinding {
     pub fn new(view: SessionId, reference: ContentReference) -> Result<Self, String> {
         let binding = Self {

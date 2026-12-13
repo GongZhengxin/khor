@@ -26,6 +26,22 @@ use std::io::Read;
 use khor_node::Node;
 
 fn main() {
+    // The unoptimized dispatcher can exhaust the Windows executable's
+    // default main-thread stack on the first /devices request. This is
+    // the headless test bridge only. Leave the shipped app unchanged.
+    #[cfg(all(windows, debug_assertions))]
+    std::thread::Builder::new()
+        .name("bridge".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(serve)
+        .expect("start bridge")
+        .join()
+        .expect("bridge failed");
+    #[cfg(not(all(windows, debug_assertions)))]
+    serve();
+}
+
+fn serve() {
     if let Some(code) = khor_commands::console_main_if_requested(|_| {
         // The development bridge serves its own frontend, with no LAN listener.
         eprintln!("{}", khor_catalog::msg::web_face_not_serving());
