@@ -37,6 +37,9 @@ fn main() {
             "initialize" => {
                 let mut caps =
                     json!({"loadSession":true,"sessionCapabilities":{"list":{},"resume":{}}});
+                if mode == "recovery-resume" {
+                    caps["loadSession"] = json!(false);
+                }
                 if mode != "no-archive" {
                     caps["sessionCapabilities"]["archive"] = json!({});
                 }

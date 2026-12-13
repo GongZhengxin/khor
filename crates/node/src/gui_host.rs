@@ -1170,6 +1170,7 @@ fn gui_host_main_with_timeouts(
     // A known native conversation owns the journal's physical writer lock
     // before any upstream process exists. This is not an inherited-FD handoff:
     // the ghost acquires it and later moves that same File into its Journal.
+    let mut replay_import = false;
     let mut reservation = resume
         .as_ref()
         .map(|native_id| {
@@ -1188,6 +1189,10 @@ fn gui_host_main_with_timeouts(
                 .dir_of(&id)
                 .ok_or_else(|| msg::not_a_session_id(&id.0))?;
             reservation.check_binding(&dir)?;
+            // A read-only preview lives in a separate observation cache.
+            // First adoption needs a replay to seed the execution journal.
+            replay_import = !reservation.has_published_base()?
+                && crate::session_content::Observation::read(&root, &id)?.is_some();
             Ok::<_, String>(reservation)
         })
         .transpose()
@@ -1269,7 +1274,13 @@ fn gui_host_main_with_timeouts(
                 transport.streams,
                 transport.lifecycle,
                 cwd.clone(),
-                resume.clone(),
+                resume.map(|id| {
+                    if replay_import {
+                        khor_acp::Reopen::Replay(id)
+                    } else {
+                        khor_acp::Reopen::Continue(id)
+                    }
+                }),
                 environment,
                 initialization.clone(),
             ),

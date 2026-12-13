@@ -139,7 +139,7 @@ async fn unsupported_or_identity_reusing_forks_are_refused() {
 
 #[tokio::test]
 async fn refused_or_interrupted_recovery_retries_the_exact_native_identity_without_creating() {
-    for mode in ["recovery-load", "recovery-resume"] {
+    for mode in ["recovery-load", "recovery-resume", "recovery-both"] {
         let (root, command) = fixture(mode);
         // Include separators, spaces and non-ASCII: never shorten or rebuild
         // the provider's opaque identity from a title or a filesystem path.
@@ -189,7 +189,7 @@ async fn refused_or_interrupted_recovery_retries_the_exact_native_identity_witho
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
-        let method = if mode == "recovery-load" {
+        let method = if mode != "recovery-resume" {
             "session/load"
         } else {
             "session/resume"
@@ -201,10 +201,13 @@ async fn refused_or_interrupted_recovery_retries_the_exact_native_identity_witho
                 .count(),
             4
         );
-        assert!(requests.iter().all(|request| matches!(
-            request["method"].as_str(),
-            Some("initialize" | "session/load" | "session/resume" | "session/prompt")
-        )));
+        assert!(requests.iter().all(|request| {
+            request["method"] == method
+                || matches!(
+                    request["method"].as_str(),
+                    Some("initialize" | "session/prompt")
+                )
+        }));
         assert!(requests
             .iter()
             .filter(|request| request["method"] != "initialize")
