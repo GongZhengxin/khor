@@ -77,6 +77,20 @@ pub(super) fn audited(agent: &str, spec: &AgentSpec) -> Option<&'static str> {
     .then_some(native)
 }
 
+pub(super) fn qualify_unarchived(
+    agent: &str,
+    spec: &AgentSpec,
+    catalog: &mut khor_acp::SessionCatalog,
+) {
+    if catalog.capabilities.list && audited(agent, spec).is_some() {
+        for row in &mut catalog.sessions {
+            if row.archived.is_none() {
+                row.archived = Some(false);
+            }
+        }
+    }
+}
+
 fn native_home(root: &Path, native: &str) -> PathBuf {
     if native == "codex" {
         crate::adaptor::codex_home(root)
@@ -362,6 +376,33 @@ mod tests {
         let path = snapshot_path(node.root(), "codex-acp");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, serde_json::to_vec(snapshot).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn session_import_external_archive_default_is_only_the_current_exact_audited_list() {
+        let root = tempfile::tempdir().unwrap();
+        for agent in ["codex-acp", "claude-acp"] {
+            let launch = spec(agent);
+            let mut listed = catalog(root.path());
+            listed.sessions[0].archived = None;
+            let mut custom = listed.clone();
+            qualify_unarchived("custom-work", &launch, &mut custom);
+            assert_eq!(custom.sessions[0].archived, None);
+            let mut changed = launch.clone();
+            changed.args.push("--different-profile".into());
+            let mut override_list = listed.clone();
+            qualify_unarchived(agent, &changed, &mut override_list);
+            assert_eq!(override_list.sessions[0].archived, None);
+            qualify_unarchived(agent, &launch, &mut listed);
+            assert_eq!(listed.sessions[0].archived, Some(false));
+            listed.sessions[0].archived = Some(true);
+            qualify_unarchived(agent, &launch, &mut listed);
+            assert_eq!(
+                listed.sessions[0].archived,
+                Some(true),
+                "explicit archive always wins"
+            );
+        }
     }
 
     #[test]
