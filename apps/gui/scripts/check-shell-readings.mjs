@@ -93,6 +93,7 @@ try {
     f.render({woken:1});f.render({woken:2});await f.flush();assert.equal(f.sessions.length,1);
     f.sessions[0].resolve([{id:'stale'}]);f.devices[0].resolve([]);await f.flush();assert.equal(f.sessions.length,2);assert.deepEqual(f.value.rawRows,[]);
     f.sessions[1].resolve([{id:'fresh'}]);f.devices.at(-1).resolve([]);await f.flush();assert.equal(f.value.rawRows[0].id,'fresh');
+    const deviceCount=f.devices.length;f.render({arrangeBy:'name'});f.beat(10000);await f.flush();assert.equal(f.devices.length,deviceCount+1,'arrangement change must not strand the device reader');
     f.render({hidden:true});await f.flush();assert.equal([...f.timers.values()].filter(t=>t.interval).length,2);assert.equal(f.faces.at(-1),false);
     f.close();assert.equal(f.timers.size,0);
   });

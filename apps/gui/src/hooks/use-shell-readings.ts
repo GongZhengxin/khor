@@ -65,6 +65,8 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
   const announcer = useRef(onSessions);
   useLayoutEffect(() => { announcer.current = onSessions; }, [onSessions]);
   const lifetime = useRef(0);
+  const deviceLifetime = useRef(0);
+  useLayoutEffect(() => { deviceLifetime.current++; return () => { deviceLifetime.current++; }; }, [locked]);
   const waits = useRef(new Set<() => void>());
   useLayoutEffect(() => {
     lifetime.current++;
@@ -196,15 +198,15 @@ export function useShellReadings({ arrangeBy, hidden, woken, locked, watchDevice
   useEffect(() => {
     if (locked) return;
     let live = true;
-    const owner = lifetime.current;
+    const owner = deviceLifetime.current;
     // A busy node can take longer than the beat. Keep one active read
     // even when the visible screen or the node's wake state changes.
     const read = async () => {
-      if (!live || owner !== lifetime.current) return;
+      if (!live || owner !== deviceLifetime.current) return;
       const request = ++deviceRequest.current;
       return fetchDevices()
         .then((rows) => {
-          if (!live || owner !== lifetime.current || request < deviceApplied.current) return;
+          if (!live || owner !== deviceLifetime.current || request < deviceApplied.current) return;
           deviceApplied.current = request;
           setDevices(rows);
           setDevicesRead(true);
