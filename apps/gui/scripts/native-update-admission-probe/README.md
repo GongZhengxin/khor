@@ -18,3 +18,13 @@ python3 apps/gui/scripts/native-update-admission-probe/run.py --out "$RUNNER_TEM
 ```
 
 Use `--build-only` for remote compilation without launching windows. It is not a native acceptance result. Outputs and the generated Cargo project stay in the owned external evidence directory. Source-only validation is limited to Python/Rust syntax and API inspection; the native test must be run on the builder before counting P1-02 as passed.
+
+The generated standalone manifest inherits the root workspace resolver and **all** root `[patch.*]` entries. Local patch paths are rebased to absolute checkout paths; git/version/features are preserved. Each run re-seeds Cargo.lock from the candidate, including a reused output directory after a failed build. Cargo may add the probe package; after building, every other resolved package's name/version/source must exist in the candidate lock before native execution is allowed. Receipts retain the root manifest hash, normalized patch map and both lock hashes. Product manifests and locks are never edited.
+
+Source-only regression (Python3.11+, no Cargo process):
+
+```sh
+python3 apps/gui/scripts/native-update-admission-probe/check_manifest.py
+```
+
+It checks actual manifest generation with all repository patches, resolver inheritance, reused-lock reset, TOML field preservation, vendored iroh versus registry substitution, and dependency version drift. Native process timeouts preserve partial logs and a failed receipt; stale native reports are removed before each launch. These checks do not replace remote Rust compilation or native execution.
