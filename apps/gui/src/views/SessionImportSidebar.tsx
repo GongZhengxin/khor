@@ -185,13 +185,15 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
 
   const ordered=arrange==='workspace'?workspaces.flatMap(group=>group.rows.map(row=>({row,group:group.cwd||gui.import_directory_unknown}))):rows.map(row=>({row,group:''}));
   const sideRows:SideRow[]=ordered.map(({row,group})=>{
-    const key=importRowKey(home!,row),action=admitted.current.has(key)?'open':importAction(row,catalog?.agents.find(agent=>agent.agent===row.agent));
+    const sourceAgent=catalog?.agents.find(item=>item.agent===row.agent);
+    const key=importRowKey(home!,row),action=admitted.current.has(key)?'open':importAction(row,sourceAgent);
     const state=row.execution==='live'?gui.import_status_running:row.execution==='ended'?gui.recovery_ended:row.execution==='offline'?gui.import_status_offline:gui.filter_unknown;
     return {id:key,group,pinned:false,face:{machine:device?.face??null},mark:sessionKind('observe',row.agent),title:row.title,
       name:row.title,find:`${row.title} ${row.cwd}`,selected:previewKey===key,
-      sub:catalog?.agents.find(agent=>agent.agent===row.agent)?.read?<ImportExcerpt key={JSON.stringify([key,row.updated_at])} row={row} home={home!} read={message}/>:undefined,
+      sub:!sourceAgent?.read?gui.import_read_unsupported:row.preview_on_demand?undefined:
+        <ImportExcerpt key={JSON.stringify([key,row.updated_at])} row={row} home={home!} read={message}/>,
       corners:{top:row.existing_id||admitted.current.has(key)?gui.import_existing:state,bottom:row.updated_at&&Number.isFinite(Date.parse(row.updated_at))?<span title={gui.import_updated_at}>{ago(Date.parse(row.updated_at))}</span>:undefined},
-      menu:[],onOpen:()=>void showPreview(row),rowData:{'data-import-row':key,'data-import-agent':row.agent,'data-import-intent':action},
+      menu:[],onOpen:sourceAgent?.read?()=>void showPreview(row):undefined,rowData:{'data-import-row':key,'data-import-agent':row.agent,'data-import-intent':action},
       after:<button type="button" data-import-select={key} aria-label={`${picked.has(key)?gui.files_deselect:gui.files_select} ${row.title}`} aria-pressed={picked.has(key)} disabled={!['import','observe'].includes(action)||batch}
         onClick={()=>{setImported(0);setPicked(was=>{const next=new Map(was);if(!next.delete(key))next.set(key,{home:home!,row});return next;});}}
         className="flex min-h-touch w-touch flex-none items-center justify-center rounded-md disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-ring">

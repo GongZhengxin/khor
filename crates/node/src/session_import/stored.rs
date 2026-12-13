@@ -134,15 +134,27 @@ mod tests {
             json!({"type":"session/title","data":{"title":"DSH desktop title","source":{"kind":"provider"}}}),
             json!({"type":"user/message","data":{"content":[{"type":"text","text":"DSH desktop message"}]}}),
         ]);
-        // A valid uncompressed zstd frame exercises the real ruzstd reader.
-        let size = text.len() as u32;
-        let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd, 0xa0];
-        frame.extend(size.to_le_bytes());
-        frame.extend_from_slice(&((size << 3) | 1).to_le_bytes()[..3]);
-        frame.extend(text.as_bytes());
+        // Valid raw zstd frames exercise the real streaming decoder.
+        let pack = |text: &str| {
+            let size = text.len() as u32;
+            let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd, 0xa0];
+            frame.extend(size.to_le_bytes());
+            frame.extend_from_slice(&((size << 3) | 1).to_le_bytes()[..3]);
+            frame.extend(text.as_bytes());
+            frame
+        };
         let dsh = write(
             &format!(".dsh/sessions/private/{dsh_id}/session.v4.jsonl.zstd"),
-            frame,
+            pack(&text),
+        );
+        let cold = "32345678-1234-7234-8234-123456789abc";
+        let header = lines(&[json!({"type":"session_meta","payload":{"id":cold,"cwd":root}})]);
+        let message = lines(&[json!({
+            "type":"event_msg","payload":{"type":"agent_message","message":"Cold history"}
+        })]);
+        let archived = write(
+            &format!(".codex/sessions/2026/12/12/rollout-2026-12-12T09-00-00-{cold}.jsonl.zst"),
+            [pack(&header), pack(&message)].concat(),
         );
         let node = Node::open_hosting(root.clone(), "desktop-readonly-test", true).unwrap();
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -223,8 +235,88 @@ mod tests {
                 assert!(!observation.adopt_on_open);
                 assert!(!observation.session().can_control);
             }
+
+            // Reopen the same history with the old synced registration. The
+            // existing observation still owns it and preview never forks it.
+            node.register_agent(
+                "codex-acp",
+                &[
+                    "npx".into(),
+                    "-y".into(),
+                    "@agentclientprotocol/codex-acp@2.2.2".into(),
+                ],
+            )
+            .unwrap();
+            let SessionImportReply::Catalog { value } = node
+                .session_import_here(SessionImportAction::Refresh {
+                    agent: "codex-acp".into(),
+                })
+                .await
+                .unwrap()
+            else {
+                panic!("old Codex catalog")
+            };
+            let row = value
+                .rows
+                .iter()
+                .find(|row| row.agent == "codex-acp" && row.native_id == codex_id)
+                .unwrap();
+            let SessionImportReply::Previewed { id, .. } = node
+                .preview_acp_session("codex-acp", codex_id)
+                .await
+                .unwrap()
+            else {
+                panic!("old Codex preview")
+            };
+            assert_eq!(row.existing_id.as_deref(), Some(id.as_str()));
+            assert!(row.intent.is_none());
+            assert_eq!(row.preview_on_demand, None);
+
+            let packed = value.rows.iter().find(|row| row.native_id == cold).unwrap();
+            assert_eq!(packed.preview_on_demand, Some(true));
+            assert!(packed.existing_id.is_none());
+            let cache = root.join(".khor/cache/codex-history");
+            assert!(!cache.exists(), "listing must not unpack a cold history");
+            let SessionImportReply::Previewed { id, .. } =
+                node.preview_acp_session("codex-acp", cold).await.unwrap()
+            else {
+                panic!("compressed Codex preview")
+            };
+            let cached = std::fs::read_dir(&cache)
+                .unwrap()
+                .flatten()
+                .map(|entry| entry.path())
+                .find(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+                .unwrap();
+            assert_eq!(
+                std::fs::read_to_string(cached).unwrap(),
+                format!("{header}{message}")
+            );
+            let SessionImportReply::Observed { id: saved, .. } =
+                node.observe_acp_session("codex-acp", cold).await.unwrap()
+            else {
+                panic!("compressed Codex observation")
+            };
+            assert_eq!(saved, id);
+            assert_eq!(std::fs::read(&archived.0).unwrap(), archived.1);
+            // A different source version must not reuse or publish a partial snapshot.
+            let wrong = pack(&header.replace(cold, codex_id));
+            let truncated = &archived.1[..archived.1.len() - 1];
+            for broken in [wrong.as_slice(), truncated] {
+                std::fs::write(&archived.0, broken).unwrap();
+                assert!(node.preview_acp_session("codex-acp", cold).await.is_err());
+            }
+            std::fs::write(&archived.0, &archived.1).unwrap();
+            assert_eq!(
+                std::fs::read_dir(&cache)
+                    .unwrap()
+                    .flatten()
+                    .filter(|e| e.path().extension().is_some_and(|ext| ext == "jsonl"))
+                    .count(),
+                1
+            );
         });
-        for (path, original) in [codex, claude, dsh] {
+        for (path, original) in [codex, archived, claude, dsh] {
             assert_eq!(
                 std::fs::read(path).unwrap(),
                 original,

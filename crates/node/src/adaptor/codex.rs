@@ -90,6 +90,7 @@ fn uuid_v7_ms(uuid: &str) -> Option<i64> {
 
 /// `rollout-2026-08-06T21-49-18-019fd755-….jsonl` → its uuid.
 fn uuid_in_name(name: &str) -> Option<&str> {
+    let name = name.strip_suffix(".zst").unwrap_or(name);
     let stem = name.strip_prefix("rollout-")?.strip_suffix(".jsonl")?;
     let thread = stem.split_once('_').map_or(stem, |(thread, _)| thread);
     thread.get(thread.len().checked_sub(36)?..)
@@ -107,8 +108,14 @@ impl Codex {
     /// Every rollout whose name gives a start instant. Names only — no
     /// file is opened here.
     fn rollouts(&self) -> Vec<Rollout> {
+        self.rollout_index(false).into_values().collect()
+    }
+
+    /// Only read-only history accepts compressed files. Never feed them to
+    /// writer discovery, process joins, tail reads or terminal recovery.
+    fn rollout_index(&self, history: bool) -> std::collections::BTreeMap<String, Rollout> {
         let mut out = Vec::new();
-        collect(&self.root.join("sessions"), &mut out, 0);
+        collect(&self.root.join("sessions"), &mut out, 0, history);
         // thread/revert leaves immutable older rollouts behind. Resolve
         // discovery, preview and replay to the same newest record.
         let mut threads = std::collections::BTreeMap::<String, Rollout>::new();
@@ -122,24 +129,33 @@ impl Codex {
                 continue;
             };
             let replace = threads.get(id).is_none_or(|old| {
-                (mtime_ms(&rollout.path), &rollout.path) > (mtime_ms(&old.path), &old.path)
+                // A live JSONL always wins over a retained packed copy.
+                let rank = |path: &Path| (!is_compressed(path), mtime_ms(path));
+                (rank(&rollout.path), &rollout.path) > (rank(&old.path), &old.path)
             });
             if replace {
                 threads.insert(id.to_owned(), rollout);
             }
         }
-        threads.into_values().collect()
+        threads
+    }
+
+    pub(crate) fn compressed_ids(&self) -> std::collections::HashSet<String> {
+        self.rollout_index(true)
+            .into_iter()
+            .filter(|(_, row)| is_compressed(&row.path))
+            .map(|(id, _)| id)
+            .collect()
     }
 
     /// Desktop and CLI share rollouts even when no standalone CLI is installed.
     /// Read metadata through the same resolver used by native transcript reads.
     pub(crate) fn stored_sessions(&self) -> Vec<khor_acp::CatalogSession> {
         let titles = self.stored_titles();
-        self.rollouts()
+        self.rollout_index(true)
             .into_iter()
-            .filter_map(|rollout| {
+            .filter_map(|(named, rollout)| {
                 let meta = read_meta(&rollout.path)?;
-                let named = rollout.path.file_name()?.to_str().and_then(uuid_in_name)?;
                 if named != meta.session_id {
                     return None;
                 }
@@ -257,28 +273,22 @@ impl Codex {
         uuid_in_name(path.file_name()?.to_str()?).map(str::to_owned)
     }
 
-    pub(crate) fn unique_session_id(
+    pub(crate) fn unique_history(
         &self,
         leaf: &str,
         exact: Option<&str>,
-    ) -> Result<Option<String>, ()> {
+    ) -> Result<Option<(String, PathBuf)>, ()> {
+        // A compressed history requires the complete ID from a catalog or
+        // an admitted observation. Never resurrect it by a short TUI leaf.
         let mut chosen = None;
-        for rollout in self.rollouts() {
-            let Some(native) = rollout
-                .path
-                .file_name()
-                .and_then(|part| part.to_str())
-                .and_then(uuid_in_name)
-            else {
-                continue;
-            };
-            if crate::live::clean_leaf(native) != leaf || exact.is_some_and(|id| id != native) {
+        for (native, rollout) in self.rollout_index(exact.is_some()) {
+            if crate::live::clean_leaf(&native) != leaf || exact.is_some_and(|id| id != native) {
                 continue;
             }
-            if chosen.as_ref().is_some_and(|previous| previous != native) {
+            if chosen.is_some() {
                 return Err(());
             }
-            chosen = Some(native.to_owned());
+            chosen = Some((native, rollout.path));
         }
         Ok(chosen)
     }
@@ -894,12 +904,31 @@ fn session_meta_id(payload: &serde_json::Value) -> Option<&str> {
         .filter(|id| !id.is_empty())
 }
 
+pub(crate) fn is_compressed(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "zst")
+}
+
 fn read_meta(path: &Path) -> Option<Meta> {
-    use std::io::BufRead;
+    use std::io::{BufRead, BufReader, Read};
     let file = std::fs::File::open(path).ok()?;
     let mut first = String::new();
-    std::io::BufReader::new(file).read_line(&mut first).ok()?;
-    let v: serde_json::Value = serde_json::from_str(&first).ok()?;
+    if is_compressed(path) {
+        let decoder = ruzstd::decoding::StreamingDecoder::new(BufReader::new(file)).ok()?;
+        BufReader::new(decoder.take(1024 * 1024))
+            .read_line(&mut first)
+            .ok()?;
+    } else {
+        BufReader::new(file).read_line(&mut first).ok()?;
+    }
+    parse_meta(&first)
+}
+
+pub(crate) fn matches_header(first: &str, native: &str) -> bool {
+    parse_meta(first).is_some_and(|meta| meta.session_id == native)
+}
+
+fn parse_meta(first: &str) -> Option<Meta> {
+    let v: serde_json::Value = serde_json::from_str(first).ok()?;
     // The older format's first line has no envelope at all; refusing by
     // type here is what keeps those files from being half-read.
     if v["type"].as_str() != Some("session_meta") {
@@ -1127,7 +1156,7 @@ fn title_of(cwd: Option<&str>) -> String {
 /// Walks the `<year>/<month>/<day>` tree. Depth-capped: the layout is
 /// three levels and a symlink loop under someone's home must not hang a
 /// session list.
-fn collect(dir: &Path, out: &mut Vec<Rollout>, depth: usize) {
+fn collect(dir: &Path, out: &mut Vec<Rollout>, depth: usize, history: bool) {
     if depth > 4 {
         return;
     }
@@ -1138,12 +1167,15 @@ fn collect(dir: &Path, out: &mut Vec<Rollout>, depth: usize) {
         let path = e.path();
         let Ok(ft) = e.file_type() else { continue };
         if ft.is_dir() {
-            collect(&path, out, depth + 1);
+            collect(&path, out, depth + 1, history);
             continue;
         }
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
+        if is_compressed(&path) && (!history || !ft.is_file()) {
+            continue;
+        }
         if let Some(ms) = uuid_in_name(name).and_then(uuid_v7_ms) {
             out.push(Rollout {
                 path,
@@ -1235,6 +1267,34 @@ mod tests {
             Some("019fd755-e464-7aaa-8aaa-aaaaaaaaaaaa")
         );
         assert_eq!(uuid_in_name("session_index.jsonl"), None);
+    }
+
+    #[test]
+    fn packed_history_is_never_a_live_writer_or_a_short_leaf_match() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = root.path().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let codex = Codex::at(root.path().to_owned());
+        let native = "019fd755-e464-7aaa-8aaa-aaaaaaaaaaaa";
+        let leaf = crate::live::clean_leaf(native);
+        let name = format!("rollout-2026-08-06T21-49-18-{native}.jsonl");
+        let archive = sessions.join(format!("{name}.zst"));
+        std::fs::write(&archive, b"metadata-only lookup").unwrap();
+        assert!(codex.rollouts().is_empty());
+        assert!(codex.rollout_path(native).is_none());
+        assert!(codex.unique_history(&leaf, None).unwrap().is_none());
+        assert!(codex.compressed_ids().contains(native));
+        assert_eq!(
+            codex.unique_history(&leaf, Some(native)).unwrap(),
+            Some((native.to_owned(), archive))
+        );
+        let plain = sessions.join(name);
+        std::fs::write(&plain, b"live thread").unwrap();
+        assert!(codex.compressed_ids().is_empty());
+        assert_eq!(
+            codex.unique_history(&leaf, Some(native)).unwrap(),
+            Some((native.to_owned(), plain))
+        );
     }
 
     /// The graveyard control group. The fixture tree holds several

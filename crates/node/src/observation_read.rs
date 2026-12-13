@@ -108,15 +108,23 @@ impl Node {
                 .ok_or("This launch has no qualified native history reader")?;
             let provider =
                 Provider::of(Some(native_agent)).ok_or("Unknown native history reader")?;
-            let source = NativeTranscript::resolve(
-                self.root(),
-                provider,
-                &crate::live::clean_leaf(native),
-                Some(native),
-            )
-            .map_err(|reason| format!("Native session history is unavailable: {reason:?}"))?
-            .ok_or("The agent listed this session but its native history is unavailable")?;
-            source.open().map_err(|error| error.to_string())?;
+            // A cold compressed history may need a seekable snapshot. Keep
+            // that disk work outside the async request and transport workers.
+            let root = self.root().to_path_buf();
+            let id = native.to_owned();
+            tokio::task::spawn_blocking(move || {
+                let source = NativeTranscript::resolve(
+                    &root,
+                    provider,
+                    &crate::live::clean_leaf(&id),
+                    Some(&id),
+                )
+                .map_err(|reason| format!("Native session history is unavailable: {reason:?}"))?
+                .ok_or("The agent listed this session but its native history is unavailable")?;
+                source.open().map(|_| ()).map_err(|error| error.to_string())
+            })
+            .await
+            .map_err(|error| error.to_string())??;
             let record = Observation::new(
                 self.device(),
                 self.device(),

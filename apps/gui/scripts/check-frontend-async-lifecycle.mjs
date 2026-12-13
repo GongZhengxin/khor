@@ -210,6 +210,25 @@ try{
     const cleanup=async()=>{f.unmount();for(const request of requests)request.resolve?.({kind:'catalog',value:catalog(0,[])});await f.flush();};
     return {...f,requests,titles,emit,reply,cleanup};
   }
+  await check('catalog','a listed Khor terminal stays previewable and a list-only source offers no preview',async()=>{
+    const f=await catalogFixture({installed:false});
+    try{
+      f.emit({home:'source',at_ms:200,agents:[agent('a'),{...agent('b'),read:false}],rows:[
+        {...row('a'),existing_id:'shell/active',execution:'live',intent:null,preview_on_demand:true},
+        {...row('b'),intent:'import'},
+      ]});
+      await f.flush();
+      const items=f.find(value=>value.type==='SideList').props.rows;
+      const hosted=items.find(item=>item.title==='a'),limited=items.find(item=>item.title==='b');
+      assert.equal(hosted.corners.top,'import_existing');
+      assert.equal(typeof hosted.onOpen,'function');
+      assert.equal(hosted.sub,undefined,'scrolling must not unpack an archived transcript');
+      assert.equal(hosted.after.props.disabled,true);
+      assert.equal(limited.sub,'import_read_unsupported');
+      assert.equal(limited.onOpen,undefined);
+      assert.equal(limited.after.props.disabled,false,'a separate import offer remains available');
+    }finally{await f.cleanup();}
+  });
   await check('catalog','parallel refresh 200 then 100 keeps the newest full catalog',async()=>{
     const f=await catalogFixture();try{
       const [a,b]=f.requests.filter(request=>request.action.kind==='refresh');assert(a&&b,'Production refresh must start two workers');
