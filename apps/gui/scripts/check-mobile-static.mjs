@@ -394,6 +394,10 @@ export function checkMobileSources(gui) {
     if (!viteConfig.includes("TAURI_ENV_PLATFORM") || !viteConfig.includes('"chrome74"')) {
       fail("vite.config.ts lost the Android chrome74 build target — Android 10's stock WebView 74 cannot parse optional chaining and shows a blank page");
     }
+    const mainEntry = readFileSync(join(gui, "src", "main.tsx"), "utf8");
+    if (!mainEntry.includes('import "./lib/polyfills"')) {
+      fail("main.tsx does not install the WebView 74 polyfills first — Array.prototype.at/structuredClone/Intl.Segmenter throw on Android 10's stock WebView");
+    }
     const opener = readFileSync(join(gui, "src", "lib", "viewport.ts"), "utf8");
     if (!opener.includes("__khorAndroidInsets") || !opener.includes("androidInsets?.ime")) {
       fail("lib/viewport.ts lost the Android inset/IME bridge — safe areas or the keyboard fall back to zero");
