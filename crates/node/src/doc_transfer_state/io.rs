@@ -1,6 +1,7 @@
 //! Private bounded metadata publication. File sync + atomic rename supports
 //! process restart; this is not a cross-platform power-loss transaction.
 use super::Error;
+use khor_fslock::{FileLockExt, TryLockError as FileTryLockError};
 use std::{
     cell::Cell,
     fs::{self, File, OpenOptions},
@@ -311,14 +312,14 @@ impl RootGate {
             return Err("unexpected trust mutation gate bytes".into());
         }
         loop {
-            match file.try_lock() {
+            match file.khor_try_lock() {
                 Ok(()) => {
                     self.file = Some(file);
                     return Ok(());
                 }
-                Err(fs::TryLockError::WouldBlock) if wait => self.permit.wait_for_lock()?,
-                Err(fs::TryLockError::WouldBlock) => return Err(Error::busy()),
-                Err(fs::TryLockError::Error(why)) => return Err(error(why).into()),
+                Err(FileTryLockError::WouldBlock) if wait => self.permit.wait_for_lock()?,
+                Err(FileTryLockError::WouldBlock) => return Err(Error::busy()),
+                Err(FileTryLockError::Error(why)) => return Err(error(why).into()),
             }
         }
     }
@@ -517,10 +518,10 @@ fn try_gate(root: &Path) -> Result<Option<Gate>, Error> {
     if file.metadata().map_err(error)?.len() != 0 {
         return Err("unexpected transfer metadata gate bytes".to_owned().into());
     }
-    match file.try_lock() {
+    match file.khor_try_lock() {
         Ok(()) => (),
-        Err(fs::TryLockError::WouldBlock) => return Ok(None),
-        Err(fs::TryLockError::Error(why)) => return Err(error(why).into()),
+        Err(FileTryLockError::WouldBlock) => return Ok(None),
+        Err(FileTryLockError::Error(why)) => return Err(error(why).into()),
     }
     METADATA_HELD.set(true);
     Ok(Some(Gate {
