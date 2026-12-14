@@ -2943,7 +2943,10 @@ export default function App() {
   useEffect(() => {
     const host = window as unknown as { __khorAndroidBack?: () => boolean };
     const back = () => {
-      const surface = document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-deck-selector], [data-mobile-content-sheet], [data-attachment-picker]');
+      // Keep-alive portals leave closed <dialog data-state="closed"> nodes in
+      // the DOM with no layout box; only a visible surface may swallow back.
+      const surface = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-deck-selector], [data-mobile-content-sheet], [data-attachment-picker]'))
+        .find((element) => element instanceof HTMLElement && element.getClientRects().length > 0);
       if (surface) {
         // Dispatch on the surface itself: Radix menus/dialogs observe the
         // document, while the terminal's attachment panel owns an onKeyDown
@@ -2970,7 +2973,9 @@ export default function App() {
       if (!go) return;
       const at = document.activeElement;
       if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || (at instanceof HTMLElement && at.isContentEditable)) return;
-      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-deck-selector], [data-mobile-content-sheet]')) return;
+      const surfaceOpen = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-deck-selector], [data-mobile-content-sheet]'))
+        .some((element) => element instanceof HTMLElement && element.getClientRects().length > 0);
+      if (surfaceOpen) return;
       e.preventDefault();
       go();
     };

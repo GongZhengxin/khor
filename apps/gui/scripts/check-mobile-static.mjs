@@ -384,6 +384,9 @@ export function checkMobileSources(gui) {
     if (!app.includes("[data-attachment-picker]")) {
       fail("App.tsx back handling does not treat the terminal attachment panel as a closable surface");
     }
+    if (!app.includes("getClientRects().length > 0")) {
+      fail("App.tsx back handling treats hidden closed dialogs as open surfaces — back at the root never backgrounds the app");
+    }
     const rustLib = readFileSync(join(gui, "src-tauri", "src", "lib.rs"), "utf8");
     if (!rustLib.includes("tauri_plugin_khor_files::save_as") || !rustLib.includes("tauri_plugin_khor_files::pick_file")) {
       fail("src-tauri/src/lib.rs lost the Android SAF save or file-pick branch");
