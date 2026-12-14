@@ -3342,6 +3342,13 @@ export function TerminalPane({
         </div>
       </div>
     )}
+    {/* The last frame is still readable after exit. Reserve a separate
+        row just as for find, even if the tab strip has collapsed to icons. */}
+    {gone && !why && (
+      <div data-term-over role="status" className="flex-none px-row py-in text-caption text-muted-foreground">
+        {gui.term_over}
+      </div>
+    )}
     <div
       data-terminal
       data-term-bell={rang}
@@ -3566,33 +3573,12 @@ export function TerminalPane({
           />
         </div>
       )}
-      {why ? (
+      {why && (
         // Centred, not a corner label: there is no screen behind it to
         // annotate, and this sentence is the whole of what the pane has
         // to say — with 重试, which opens it again from the start.
         <div data-term-why className="absolute inset-0 z-10 bg-card font-sans">
           <RegionState state="error" message={why} onRetry={() => setAttempt((n) => n + 1)} />
-        </div>
-      ) : (
-        <div
-          className={cn(
-            "pointer-events-none absolute right-2 z-10 flex flex-col items-end gap-1 text-caption",
-            // Under the search bar while that is up, so the two never
-            // overprint each other — and under the day while that floats
-            // over the top of the pane (`--day-over`, `DetailPane`).
-            finding ? "top-[var(--spacing)]" : "top-[calc(var(--spacing)+var(--day-over))]",
-          )}
-        >
-          {gone && (
-            <div data-term-over className="text-muted-foreground">
-              {gui.term_over}
-            </div>
-          )}
-          {/* ⚠️ 墓碑 (NOTICE-BRIEF): a drop's failure in red, the backend's
-              sentence with the dial's English in it (IMG_5413), and the
-              tmux history's note in grey (IMG_5414), right-aligned here
-              over the program's own text. A failed drop is the pill's now
-              (`lib/pill-notices`); the note is not shown. */}
         </div>
       )}
     </div>

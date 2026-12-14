@@ -204,7 +204,8 @@ export async function exerciseRecoveryActions(scenario,page,helpers) {
       const wire=window.__recoveryWire;
       wire.failEnded=true;
       window.__recoveryProbe.patch({dead:true,word:'failed',attachable:false,hosted:false,mux:false,ended:null,at_ms:2});
-      for(const wait of wire.waits)if(!wait.done){wait.done=true;wait.resolve({bytes:btoa('FINAL REMOTE OUTPUT\r\n'),seq:wait.seq+1,gone:true,reset:false,stall:null});}
+      const lastLine='FINAL REMOTE OUTPUT'.padEnd(box.__xterm.cols,'=');
+      for(const wait of wire.waits)if(!wait.done){wait.done=true;wait.resolve({bytes:btoa(lastLine+'\r\n'),seq:wait.seq+1,gone:true,reset:false,stall:null});}
     });
     await advanceUntil(page,()=>page.evaluate(()=>{
       const box=document.querySelector('[data-terminal]');
@@ -218,6 +219,11 @@ export async function exerciseRecoveryActions(scenario,page,helpers) {
     });
     assert.deepEqual(retained,{sameNode:true,sameTerminal:true,active:true},'remote death with no local ended metadata retains the same displayed terminal');
     assert.equal(await page.locator('[data-kept-terminal=alpha][data-active] [data-terminal]').isVisible(),true);
+    const terminal=page.locator('[data-kept-terminal=alpha][data-active]');
+    const status=await terminal.locator('[data-term-over]').boundingBox();
+    const screen=await terminal.locator('.xterm-screen').boundingBox();
+    assert.ok(status && screen && status.height>0 && screen.height>0 && status.y+status.height<=screen.y,
+      'the ended status must leave the entire first line readable');
     assert.equal((await publicCalls('term_ended')).length,0,'an offline history fetch cannot displace an already retained terminal');
     assert.equal((await publicCalls('term_open')).length,1,'retention does not attach again after the host ended');
     // A cold dead mux row has no retained terminal. It must use the ended
