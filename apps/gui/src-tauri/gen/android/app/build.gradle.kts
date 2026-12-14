@@ -14,6 +14,27 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// Release signing is configuration, not a checked-in secret. Pass
+// KHOR_ANDROID_KEYSTORE / KHOR_ANDROID_KEY_ALIAS / KHOR_ANDROID_KEYSTORE_PASSWORD /
+// KHOR_ANDROID_KEY_PASSWORD, or put the same keys in the gitignored
+// `keystore.properties` next to settings.gradle (Tauri's `password` key is
+// accepted as both passwords). Without a keystore, `assembleRelease` still
+// builds an unsigned APK.
+val keystoreProperties = Properties().apply {
+    val propFile = rootProject.file("keystore.properties")
+    if (propFile.exists()) {
+        propFile.inputStream().use { load(it) }
+    }
+}
+fun signingSetting(name: String, env: String, fallback: String? = null): String? =
+    System.getenv(env)?.takeIf { it.isNotBlank() }
+        ?: keystoreProperties.getProperty(name)?.takeIf { it.isNotBlank() }
+        ?: fallback?.let { keystoreProperties.getProperty(it)?.takeIf { value -> value.isNotBlank() } }
+val releaseStore = signingSetting("storeFile", "KHOR_ANDROID_KEYSTORE")
+val releaseStorePassword = signingSetting("storePassword", "KHOR_ANDROID_KEYSTORE_PASSWORD", "password")
+val releaseKeyAlias = signingSetting("keyAlias", "KHOR_ANDROID_KEY_ALIAS")
+val releaseKeyPassword = signingSetting("keyPassword", "KHOR_ANDROID_KEY_PASSWORD", "password")
+
 android {
     compileSdk = 37
     namespace = "io.github.colehank.khor"
@@ -24,6 +45,16 @@ android {
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+    }
+    signingConfigs {
+        if (releaseStore != null) {
+            create("release") {
+                storeFile = file(releaseStore)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
     buildTypes {
         getByName("debug") {
@@ -41,6 +72,9 @@ android {
         getByName("release") {
             optimization {
                enable = true
+            }
+            if (releaseStore != null) {
+                signingConfig = signingConfigs.getByName("release")
             }
             proguardFiles(
                 *fileTree(".") {

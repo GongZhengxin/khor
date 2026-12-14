@@ -19,3 +19,10 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Tauri registers this plugin by its Java class name and calls its native
+# network callback through JNI; R8 must not rename or remove either.
+-keep class cloud.khor.files.KhorFilesPlugin { *; }
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
