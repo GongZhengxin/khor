@@ -283,6 +283,7 @@ export function checkMobileSources(gui) {
         ["android.permission.POST_NOTIFICATIONS", "no notification permission; background finishes stay silent"],
         ["android.permission.VIBRATE", "no vibration permission; haptics fail silently"],
         ['android:allowBackup="false"', "Android backup could restore this phone's identity key onto another device"],
+        ['android:largeHeap="true"', "the ~4 MB embedded JS bundle can exhaust a 16 MB Android heap (WebView asset interception throws OutOfMemoryError)"],
         ['android:dataExtractionRules="@xml/data_extraction_rules"', "Android 12+ device transfer would bypass the backup opt-out"],
         ['android:windowSoftInputMode="adjustResize"', "the soft keyboard overlays the composer instead of resizing the WebView"],
       ]) {
