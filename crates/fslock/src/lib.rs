@@ -137,3 +137,95 @@ impl FileLockExt for File {
         android::lock(self, android::UNLOCK)
     }
 }
+
+/// Publish a copy of `source` at `destination`, atomically and without
+/// replacing an existing destination. Android's SELinux policy forbids the
+/// hard-link publication used elsewhere for cancellation markers.
+#[cfg(target_os = "android")]
+pub fn publish_copy_new(source: &std::path::Path, destination: &std::path::Path) -> io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+    let parent = destination
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "destination has no parent"))?;
+    for _ in 0..1024 {
+        let temp = parent.join(format!(
+            ".khor-publish-{}-{}.tmp",
+            std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+        {
+            Ok(_) => {
+                let copied = std::fs::copy(source, &temp);
+                if let Err(error) = copied {
+                    let _ = std::fs::remove_file(&temp);
+                    return Err(error);
+                }
+                let result = rename_new(&temp, destination);
+                let _ = std::fs::remove_file(&temp);
+                return result;
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "no temporary publication name was free",
+    ))
+}
+
+#[cfg(target_os = "android")]
+fn rename_new(from: &std::path::Path, to: &std::path::Path) -> io::Result<()> {
+    use std::ffi::{CString, c_long};
+    use std::os::unix::ffi::OsStrExt;
+
+    let from = CString::new(from.as_os_str().as_bytes())
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    let to = CString::new(to.as_os_str().as_bytes())
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    let number: c_long = if cfg!(all(target_arch = "aarch64", target_pointer_width = "64")) {
+        276
+    } else if cfg!(all(target_arch = "x86_64", target_pointer_width = "64")) {
+        316
+    } else if cfg!(all(
+        target_arch = "arm",
+        target_pointer_width = "32",
+        target_abi = "eabi"
+    )) {
+        382
+    } else if cfg!(all(target_arch = "x86", target_pointer_width = "32")) {
+        353
+    } else {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "exclusive rename is unsupported on this Android ABI",
+        ));
+    };
+    const AT_FDCWD: c_long = -100;
+    const RENAME_NOREPLACE: c_long = 1;
+    unsafe extern "C" {
+        fn syscall(number: c_long, ...) -> c_long;
+    }
+    // SAFETY: both C strings outlive the call; RENAME_NOREPLACE never replaces.
+    let result = unsafe {
+        syscall(
+            number,
+            AT_FDCWD,
+            from.as_ptr(),
+            AT_FDCWD,
+            to.as_ptr(),
+            RENAME_NOREPLACE,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
