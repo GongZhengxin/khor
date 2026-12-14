@@ -23,6 +23,10 @@
   `_mcp_worker` 崩溃循环。
 - SAF 复制预算已与 Rust 对齐；模拟器用 70 层嵌套目录验证了拒绝路径并确认
   cache 批次被清理。
+- `file://` 终端链接已对 app 私有路径做 FileProvider 映射并在 debug/release
+  上验证；越界路径明确拒绝。
+- x86_64 AAB 冒烟构建通过（AGP `bundleUniversalRelease`，Debug keystore
+  签名，仅 x86_64 库）。
 
 ## P0：真机与可分发基线
 
@@ -32,8 +36,8 @@
    返回、切网，并记录设备型号/系统版本/WebView 版本/APK 哈希。
 2. **release 签名与升级测试**：签名配置与 R8 keep 已接入；x86_64 release
    冒烟（debug keystore）已在 API 37/16 KB 上启动并验证插件/JNI 回调；
-   还需生成/保管正式 keystore，构建 arm64 release APK 与 AAB，验证同签名
-   升级保留身份和真机 R8 行为。
+   x86_64 AAB 冒烟构建通过；还需生成/保管正式 keystore，构建 arm64 release
+   APK 与含 arm64 的 AAB，验证同签名升级保留身份和真机 R8 行为。
 3. **Android CI**：`.github/workflows/android.yml` 已加入 arm64/x86_64
    debug 构建、static、apksigner/zipalign 检查和上传；还需在 GitHub
    hosted runner 实际跑通，并在 KVM runner 上加模拟器 smoke 与截图/logcat
@@ -48,9 +52,9 @@
    进度/取消/低磁盘处理。
 2. **系统分享**：给原件增加 `ACTION_SEND` / `ACTION_SEND_MULTIPLE`
    (`ClipData` 只读 URI)，与「打开」「另存」保持三个独立语义。
-3. **file:// 终端链接**：`openSystemFileUri` 现在直接进 `open_link`，Android
-   会抛 FileUriExposedException；应在 app 可读路径上映射到 FileProvider
-   content URI，或回去走远程路径的预览路径。
+3. **file:// 终端链接**：app 私有 `files/`、`cache/` 下的 URI 已映射到
+   FileProvider content URI；远程机器/共享存储路径会明确拒绝。若要让终端
+   里的远程路径直接回到应用内预览，需要另做路径解析与预览跳转。
 4. **相机权限与生命周期**：barcode-scanner 插件自行请求 CAMERA 权限，
    未纳入 `AndroidSystemUiGuard`；扫码权限弹窗仍可能误挂起 resident。
    若后台传输成为需求，再评估仅传输期间启动的 dataSync 前台服务与

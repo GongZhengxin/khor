@@ -218,15 +218,18 @@ keystore 或密码。
 - **保存/分享**：`file_handoff_save` 用 `ACTION_CREATE_DOCUMENT` 让用户选
   保存位置；「用其他应用打开」仍是 FileProvider + `ACTION_VIEW`。
   没有 Android 的系统分享面板路径，也没有 MIME 未知扩展名的应用推荐；
-  `open_link` 直接收到 `file://` URI 时会被 Android 的
-  FileUriExposedException 拒绝（终端文件链接的系统打开路径仍待接 FileProvider）。
+  `open_link` 收到 app 私有 `files/`、`cache/` 下的 `file://` URI 时先映射为
+  FileProvider content URI 再交给系统（终端里指向已落地原件的链接可用）；
+  远程机器路径或共享存储路径会明确返回 `File is outside the app's shared
+  cache`，不再触发 FileUriExposedException。
 - **通知**：`notify_finished` 异步并经 `off_main` 调用
   `tauri-plugin-notification 2.8.1`；模拟器验证了首次允许、拒绝与已授权
   路径。仍没有权限引导页，通知点击回到会话、渠道/声音定制尚未验收。
 - **签名与分发**：`app/build.gradle.kts` 已支持 env/`keystore.properties`
   的 release 签名和 R8 优化。验收时用 Android Debug keystore 签了一个
   release APK 做 R8 冒烟（不是生产密钥）；仓库没有正式 keystore，也没有
-  AAB、Google Play 或 GitHub Release 接入。`docs/RELEASE.md` 的「Android
+  面向 Play 的多 ABI AAB、Google Play 或 GitHub Release 接入（另有一个
+  x86_64 AAB 冒烟，仍是 Debug 密钥）。`docs/RELEASE.md` 的「Android
   安装包尚未接入分发」仍然成立。
 - **CI**：`.github/workflows/android.yml` 已加入 Android debug APK 的
   arm64/x86_64 构建、static/apksigner/zipalign 检查和上传；本地只验证了
@@ -260,10 +263,10 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
   库均编译通过；Kotlin/Gradle `assembleUniversalDebug` 两个 ABI 均通过。
 - `x86_64` 调试 APK（模拟器验收包，`.so` 已 strip 调试符号）：
   284,971,544 bytes；SHA-256
-  `B8F15F5F3E9F8D879AA42DAD5E6255B878CBBB27B2AFC0E0E413E5CF95443669`。
+  `660885F0152E1173B3382CDCD0CFB19DBB1EA42CFCC8B92A7D38463C369DAFE4`。
 - `aarch64` 调试 APK（真机安装包，`.so` 已 strip 调试符号）：
   247,616,020 bytes；SHA-256
-  `6A7FF54A4DE0380C112FD6C358048B57F9F92B712F642D2F9778BBAE89DD1603`。
+  `4A66973F63527DF997332E9F4C632DCBAE483D6972012C0F4110BEB2FC6BD18B`。
 - APK 检查：`aapt2 dump badging` 为 `io.github.colehank.khor`、versionName
   `0.2.0`、versionCode `2000`、minSdk `24`、targetSdk `37`；权限含
   INTERNET / ACCESS_NETWORK_STATE / CAMERA / POST_NOTIFICATIONS / VIBRATE；
@@ -291,13 +294,22 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
 - `x86_64` release 冒烟 APK（AGP 9.3 `optimization.enable=true`，R8 代码/
   资源优化；用 Android Debug keystore 签名，**不是生产 release 密钥**）：
   186,878,935 bytes；SHA-256
-  `FDD6B4A11F6AE29B4F1832715AB93A07C54F26BA884F7D2A7CAED2AFF60DB71F`；
+  `3EAE6CD7572A08755A27CAEDC327AABCD052F3509B591323208B57FF2C2FF337`；
   `apksigner verify` 与 16 KB `zipalign` 通过。R8 mapping 中
   `cloud.khor.files.KhorFilesPlugin` 保持原名；API 37/16 KB 上安装、冷启动、
   `KhorApplication` 环境、`tabs_open`、`notify_finished`（通知栏出现
   `Khor release` / `R8 notification test`）、`term_pick_folders`（取消返回
   `[]`）与飞行模式网络回调（`usable=false/true`）均正常，`_mcp_worker`
-  崩溃计数为 0。AAB、生产 keystore 和 arm64 release 未构建。
+  崩溃计数为 0。另用 `bundleUniversalRelease` 构建了 x86_64 AAB 冒烟包
+  （80,356,078 bytes，SHA-256
+  `CBFD6E858FB20976AF1F1CABCB6DF9D18DB81B03F81A1EB87CA8D943D2C4BBD4`，
+  仅含 x86_64 库，仍用 Debug keystore 签名，`META-INF/ANDROIDD.*` 存在）；
+  生产 keystore、arm64 release 和真正的多 ABI/Play AAB 未构建。
+- `file://` 终端链接：在 API 37 的 debug 与 release 包上打开
+  `file:///data/user/0/io.github.colehank.khor/files/file-link-test.txt`
+  时解析为 FileProvider content URI 并弹出系统 ResolverActivity，
+  `open_link` 返回成功；`file:///system/etc/hosts` 被明确拒绝为
+  `File is outside the app's shared cache`，未出现 FileUriExposedException。
 - **未执行**：真实 Android 设备的安装与运行、相机真实扫码、中文组字、
   横屏/刘海、通知点击、后台传输、生产 release 签名/AAB、托管 CI 实际运行。
   arm64 APK 在 x86_64 模拟器的 ARM 翻译层可以起 UI，但 resident 报

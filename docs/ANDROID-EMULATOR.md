@@ -91,6 +91,7 @@ localabstract:webview_devtools_remote_<pid>` 后访问
 | 网络切换回调 | 飞行模式切换时 `KhorNetwork` 打印 `default network changed: 2 -> 0` / `0 -> 2`，JNI 侧打印 `khor android network: usable=false/true`；stripped `.so` 的 `.dynsym` 仍导出 `Java_cloud_khor_files_KhorFilesPlugin_nativeNetworkChanged`。 |
 | 内容标签文件锁 | 直接调用 `tabs_open`（kind=content）和 `tabs_list` 成功；说明 Android 上 `tabs.rs` 的 `lock`/`unlock` 已走 `flock`，不再报 `try_lock() not supported`。 |
 | SAF 深度预算 | 在 Download 下创建 70 层嵌套的 `khor-too-deep` 并用系统目录选择器选中；Kotlin 在复制阶段立即以 `Folder is nested too deeply` 拒绝，`cache/khor-picked` 未留下批次（Rust 侧统一显示 `Native folder selection is unavailable on this device`）。 |
+| `file://` 链接 | app 私有 `files/file-link-test.txt` 经 `open_link` 映射为 FileProvider content URI，弹出系统 ResolverActivity；`file:///system/etc/hosts` 返回 `File is outside the app's shared cache`，无 FileUriExposedException。debug 与 R8 release 包都验证过。 |
 | 返回表层判定 | DOM 注入被动通知（`role=dialog data-notice-island`）、`data-state=closed` 对话框、忙的附件面板后 `__khorAndroidBack()` 均返回 `false`；注入图片标注层返回 `true`。 |
 | 文件投递 | 宿主机 `khor drop --on <手机名> <file>` 把文件放到手机 `files/khor-drop/`，文件大小一致。 |
 
