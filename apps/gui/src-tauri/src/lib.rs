@@ -5266,6 +5266,34 @@ fn scanner_here() -> bool {
     cfg!(mobile)
 }
 
+/// Holds the Android system-UI guard across the barcode plugin's CAMERA
+/// permission dialog. `requestPermissions()` is a JS plugin call, so Rust
+/// cannot put a scoped `AndroidSystemUiGuard` around it; the face brackets
+/// only that call with `scan_ui_begin`/`scan_ui_end`. The camera preview
+/// itself is not bracketed: leaving Khor mid-scan must still suspend the
+/// resident the way any other real trip to the background does.
+#[tauri::command]
+fn scan_ui_begin() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        std::mem::forget(AndroidSystemUiGuard::enter());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn scan_ui_end() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = ANDROID_SYSTEM_UI.fetch_update(
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+            |count| count.checked_sub(1),
+        );
+    }
+    Ok(())
+}
+
 /// Where the phone's app has gone — what its resident is told about
 /// (docs/IOS.md 前后台). On iOS these are UIKit's own notifications
 /// (`watch_the_front`); on Android, tauri's window events.
@@ -6585,6 +6613,8 @@ pub fn run() {
             menu_state,
             invite,
             scanner_here,
+            scan_ui_begin,
+            scan_ui_end,
             pending_list,
             approve,
             root_words,

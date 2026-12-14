@@ -1294,6 +1294,25 @@ export function scanTicket(scanning: () => void, signal: AbortSignal): Promise<S
   return result;
 }
 
+/** The barcode plugin's permission dialog is a JS plugin call, so Android's
+ * system-UI guard (which keeps the resident from treating our own dialog as
+ * a real trip to the background) is held from the face around that one call.
+ * The camera preview is not held: leaving the app mid-scan still suspends. */
+async function withScanSystemUi<T>(run: () => Promise<T>): Promise<T> {
+  let held = false;
+  try {
+    await call<null>("scan_ui_begin");
+    held = true;
+  } catch {
+    // A face without that command (desktop/web) has no system UI to guard.
+  }
+  try {
+    return await run();
+  } finally {
+    if (held) await call<null>("scan_ui_end").catch(() => {});
+  }
+}
+
 async function readCamera(scanning: () => void, signal: AbortSignal): Promise<Scan> {
   if (signal.aborted) return scanCancelled;
   try {
@@ -1302,7 +1321,7 @@ async function readCamera(scanning: () => void, signal: AbortSignal): Promise<Sc
     let permission: string = await scanner.checkPermissions();
     if (signal.aborted) return scanCancelled;
     if (permission === "prompt" || permission === "prompt-with-rationale") {
-      permission = await scanner.requestPermissions();
+      permission = await withScanSystemUi(() => scanner.requestPermissions());
     }
     if (signal.aborted) return scanCancelled;
     if (permission !== "granted") return { refused: "denied" };
