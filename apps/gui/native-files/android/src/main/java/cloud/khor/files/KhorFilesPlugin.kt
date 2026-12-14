@@ -271,7 +271,25 @@ class KhorFilesPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(OpenUrlArgs::class.java)
         activity.runOnUiThread {
             try {
-                activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(args.url)))
+                val parsed = Uri.parse(args.url)
+                val intent = if (parsed.scheme.equals("file", ignoreCase = true)) {
+                    val file = File(parsed.path ?: throw IOException("File URI has no path")).canonicalFile
+                    val roots = listOf(activity.cacheDir.canonicalFile, activity.filesDir.canonicalFile)
+                    if (!file.isFile || roots.none { file.path.startsWith(it.path + File.separator) }) {
+                        invoke.reject("File is outside the app's shared cache")
+                        return@runOnUiThread
+                    }
+                    val uri = FileProvider.getUriForFile(activity, activity.packageName + ".khor.files", file)
+                    val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "application/octet-stream"
+                    Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, mime)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        clipData = ClipData.newRawUri(file.name, uri)
+                    }
+                } else {
+                    Intent(Intent.ACTION_VIEW, parsed)
+                }
+                activity.startActivity(intent)
                 invoke.resolve(JSObject())
             } catch (e: ActivityNotFoundException) {
                 invoke.reject("No app can open this link")

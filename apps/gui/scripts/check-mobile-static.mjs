@@ -363,6 +363,9 @@ export function checkMobileSources(gui) {
       for (const needle of ["registerDefaultNetworkCallback", "nativeNetworkChanged", "@Keep"]) {
         if (!source.includes(needle)) fail(`KhorFilesPlugin.kt has no ${needle} — a Wi-Fi/cellular switch never wakes the resident`);
       }
+      if (!source.includes("File is outside the app's shared cache")) {
+        fail("KhorFilesPlugin.kt openUrl lost its file:// → FileProvider mapping — terminal file links throw FileUriExposedException on Android");
+      }
       for (const needle of ["MAX_TREE_ENTRIES", "MAX_TREE_BYTES", "MAX_TREE_DEPTH", "TreeBudget"]) {
         if (!source.includes(needle)) fail(`KhorFilesPlugin.kt lost ${needle} — SAF folders are copied into cache without the Rust 200 MB/20,000-entry/64-depth budget`);
       }
