@@ -1676,20 +1676,29 @@ async fn term_wait(
 /// (roadmap 2.4): the face decides when (`lib/finished`), this only shows
 /// it. The first one asks for the permission where the system wants that
 /// asked (a phone); a refusal is the system's answer and costs nothing.
+///
+/// Async and off the main thread: a sync command runs on the WebView's
+/// thread, and `request_permission()` blocks there until Android's permission
+/// activity answers. The emulator showed the whole page frozen behind the
+/// first notification prompt. The plugin's own command is async for the same
+/// reason.
 #[tauri::command]
-fn notify_finished(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
-    use tauri_plugin_notification::{NotificationExt, PermissionState};
-    let n = app.notification();
-    if n.permission_state().map_err(|e| e.to_string())? != PermissionState::Granted
-        && n.request_permission().map_err(|e| e.to_string())? != PermissionState::Granted
-    {
-        return Ok(());
-    }
-    n.builder()
-        .title(title)
-        .body(body)
-        .show()
-        .map_err(|e| e.to_string())
+async fn notify_finished(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
+    off_main(move || {
+        use tauri_plugin_notification::{NotificationExt, PermissionState};
+        let n = app.notification();
+        if n.permission_state().map_err(|e| e.to_string())? != PermissionState::Granted
+            && n.request_permission().map_err(|e| e.to_string())? != PermissionState::Granted
+        {
+            return Ok(());
+        }
+        n.builder()
+            .title(title)
+            .body(body)
+            .show()
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// **A line from the page into the app's log** (item 18 A): what a

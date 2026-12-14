@@ -131,9 +131,10 @@ export function checkMobileSources(gui) {
     // The phone's native deck over its page, and the ground under its folded capsule (UIKit, queued).
     "page_deck", "page_sheet", "page_ground", "page_state",
     "window_minimize", "window_maximize_toggle", "window_close",
-    // A line to the app's log; a notification handed to the OS; a haptic
-    // handed to UIKit's thread (`bell_haptic` queues it and returns).
-    "face_note", "notify_finished", "bell_haptic", "joy_haptic", "haptic",
+    // A line to the app's log; a haptic handed to UIKit's thread
+    // (`bell_haptic` queues it and returns). `notify_finished` waits for
+    // Android's permission activity, so it is async off the main thread.
+    "face_note", "bell_haptic", "joy_haptic", "haptic",
     // What the next edit menu over a selection adds (item 54): memory.
     "edit_menu",
     // The system's edit menu at a selection khor drew (item 73): queued on UIKit's thread.
