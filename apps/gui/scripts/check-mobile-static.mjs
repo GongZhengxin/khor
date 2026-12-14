@@ -398,6 +398,9 @@ export function checkMobileSources(gui) {
     if (!mainEntry.includes('import "./lib/polyfills"')) {
       fail("main.tsx does not install the WebView 74 polyfills first — Array.prototype.at/structuredClone/Intl.Segmenter throw on Android 10's stock WebView");
     }
+    if (!mainEntry.includes("Android System WebView") || !mainEntry.includes("webViewCssIsCurrent")) {
+      fail("main.tsx lost its old-WebView compatibility screen — Android 10's stock WebView 74 renders the app unstyled");
+    }
     const opener = readFileSync(join(gui, "src", "lib", "viewport.ts"), "utf8");
     if (!opener.includes("__khorAndroidInsets") || !opener.includes("androidInsets?.ime")) {
       fail("lib/viewport.ts lost the Android inset/IME bridge — safe areas or the keyboard fall back to zero");
