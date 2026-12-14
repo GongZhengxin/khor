@@ -8,6 +8,7 @@ use crate::{
     mcp_worker::{Operation, Request, Worker},
 };
 use khor_core::DeviceId;
+use khor_fslock::FileLockExt;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::{HashMap, VecDeque},
@@ -282,7 +283,7 @@ pub(crate) fn gate(path: &Path) -> Result<File, String> {
         options.mode(0o600);
     }
     let file = options.open(path).map_err(|_| "LockUnavailable")?;
-    file.try_lock().map_err(|_| "Busy")?;
+    file.khor_try_lock().map_err(|_| "Busy")?;
     Ok(file)
 }
 fn safe_run(run: &str) -> bool {

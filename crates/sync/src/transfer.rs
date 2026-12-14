@@ -471,7 +471,7 @@ impl TransferStore {
                         return Err(Error::Busy);
                     }
                 }
-                Err(fs::TryLockError::Error(why)) => return Err(why.into()),
+                Err(FileTryLockError::Error(why)) => return Err(why.into()),
             }
         }
         available.ok_or(Error::ResourceLimit(

@@ -5012,6 +5012,7 @@ dependencies = [
  "a2a-lf",
  "blake3",
  "khor-core",
+ "khor-fslock",
  "serde",
  "serde_json",
  "tokio",
@@ -5301,6 +5302,7 @@ version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",
+ "khor-fslock",
  "khor-runtime",
  "minisign-verify 0.3.0",
  "reqwest",

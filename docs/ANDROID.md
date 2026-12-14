@@ -50,7 +50,7 @@ npm run tauri -- android build --debug --apk --target aarch64
 模拟器（x86_64）：
 
 ```sh
-npm run tauri -- android build --debug --apk --target x86_64
+npm run android:build:x64
 ```
 
 产物在 `src-tauri/gen/android/app/build/outputs/apk/` 下。
@@ -64,8 +64,11 @@ npm run tauri -- android build --debug --apk --target x86_64
 ## 进了仓库的是什么
 
 - `apps/gui/src-tauri/gen/android/`：Gradle 工程（AGP 9.3.1 / Gradle 9.6.1 /
-  Kotlin 2.2.10）。`MainActivity.kt` 在 `super.onCreate` 之前设置进程环境，
-  安装安全区/输入法 insets 监听和系统返回键回调；`AndroidManifest.xml` 声明
+  Kotlin 2.2.10）。`KhorApplication.kt` 在 `attachBaseContext` 里、任何
+  Activity/ContentProvider/Rust 启动之前设置进程环境（模拟器实测
+  `MainActivity.onCreate` 已经太晚，Rust 会把仓库落到只读的 `/`）；
+  `MainActivity.kt` 安装安全区/输入法 insets 监听和系统返回键回调；
+  `AndroidManifest.xml` 声明
   网络、相机、通知、振动权限，关闭备份并挂上 `data_extraction_rules.xml`
   排除 `.khor` 身份仓库；`res/` 是 Khor 的图标和主题。
 - `scripts/android_icon.py`：从唯一安装图标母图
@@ -85,6 +88,12 @@ npm run tauri -- android build --debug --apk --target x86_64
   （`renameat2` 的 `RENAME_NOREPLACE`；bionic 的 libc 包装到 API 30 才有，
   低于本 app 的 minSdk 24）；不支持的 ABI 拒绝，不退回 precheck + rename。
   没有它，SAF 目录暂存、远端目录落盘和本机重命名都会失败。
+- `crates/net/src/atomic.rs`：Android 的 SELinux 禁止 `untrusted_app` 对
+  应用数据文件建硬链接，身份密钥和根密钥的原子发布改用
+  `renameat2(RENAME_NOREPLACE)`；仍然拒绝覆盖已有身份。
+- `crates/fslock`：Rust 标准库的文件锁在 Android 上返回
+  “try_lock() not supported”；Android 用 bionic 的 `flock(2)`，其他平台沿用
+  std。文档传输状态门、会话行锁、同步块锁与文件移交租约都经过它。
 - 前端：`lib/here.ts` 对 Android app 关掉 `pagesHere`（没有内嵌网页）并隐藏
   「借网」；聊天/终端/Markdown 的链接改走系统浏览器，Android 的导航里不
   出现浏览器落点；`lib/viewport.ts` 接 `__khorAndroidInsets`，把系统栏与
@@ -93,14 +102,15 @@ npm run tauri -- android build --debug --apk --target x86_64
   同一目的地返回；Android 上不再启用页面自己的左缘手势（系统手势已经会
   调回同一个回调）。
 - `apps/gui/scripts/check-mobile-static.mjs`：`mobile:static` 新增 Android
-  源码契约（manifest 权限与备份规则、环境变量、insets/返回键、SAF 插件
-  命令、链接路由、Android 独占重命名、图标资源）。
+  源码契约（manifest 权限与备份规则、环境变量含 TMPDIR、insets/返回键、
+  SAF 插件命令、链接路由、Android 独占重命名与文件锁、图标资源）。
 
 ## 启动与手机边界
 
-- **数据根**：`MainActivity.installAndroidEnvironment()` 在 `super.onCreate`
-  之前设 `HOME` 和 `KHOR_HOME` 到 `filesDir`、`LANG` 到系统语言、
-  `KHOR_NAME` 到机型、`KHOR_ANDROID_ID` 到 `Settings.Secure.ANDROID_ID`。
+- **数据根**：`KhorApplication.installEnvironment()` 在 `attachBaseContext`
+  里设 `HOME` 和 `KHOR_HOME` 到 `filesDir`、`TMPDIR` 到 `cacheDir`（Rust 的
+  `temp_dir()` 否则回落到只读的 `/tmp`）、`LANG` 到系统语言、`KHOR_NAME` 到
+  机型、`KHOR_ANDROID_ID` 到 `Settings.Secure.ANDROID_ID`。
   Rust 因此照常使用 `Node::root_from_env()`；`Node::root_from_env_default()`
   与 `Node::claim_store_stamp()` 也把 Android 当应用沙箱。
 - **身份**：`crates/node/src/hardware.rs` 读取 `KHOR_ANDROID_ID` 再做与

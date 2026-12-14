@@ -244,9 +244,9 @@ impl Lease {
         let pile = open_owner_only(&dir.join(PILE_LOCK)).filter(|f| {
             let began = std::time::Instant::now();
             loop {
-                match f.try_lock_shared() {
+                match f.khor_try_lock_shared() {
                     Ok(()) => return true,
-                    Err(fs::TryLockError::WouldBlock) if began.elapsed() < PILE_WAIT => {
+                    Err(FileTryLockError::WouldBlock) if began.elapsed() < PILE_WAIT => {
                         std::thread::sleep(std::time::Duration::from_millis(5))
                     }
                     Err(_) => return false,
