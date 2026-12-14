@@ -293,6 +293,9 @@ export function checkMobileSources(gui) {
       if (manifest.includes("androidx.core.content.FileProvider")) {
         fail("AndroidManifest.xml declares a second androidx FileProvider — the native-files plugin owns ${applicationId}.khor.files and the merger refuses duplicate provider authorities");
       }
+      if (!manifest.includes('android:name=".KhorApplication"')) {
+        fail("AndroidManifest.xml has no KhorApplication — the process environment is installed after Rust may already have started");
+      }
     }
     const pluginManifest = readFileSync(join(gui, "native-files", "android", "src", "main", "AndroidManifest.xml"), "utf8");
     if (!pluginManifest.includes("${applicationId}.khor.files")) {
@@ -308,16 +311,27 @@ export function checkMobileSources(gui) {
     } else {
       const source = readFileSync(activity, "utf8");
       for (const [needle, why] of [
-        ['Os.setenv("KHOR_HOME", home, true)', "Rust's store would fall back to an unwritable home on Android"],
-        ['Os.setenv("HOME", home, true)', "processes spawned by the app would inherit an unwritable home"],
-        ['Os.setenv("KHOR_ANDROID_ID", androidId, true)', "hardware::fingerprint cannot identify the phone across renames"],
-        ['Os.setenv("LANG", language, true)', "Rust's refusals would fall back to English on a Chinese phone"],
-        ['Os.setenv("KHOR_NAME", device, true)', "the phone would appear as localhost instead of its model name"],
         ["__khorAndroidBack", "system back would always background the app instead of navigating the page"],
         ["__khorAndroidInsets", "safe-area and IME insets never reach viewport.ts"],
         ["WindowInsetsCompat.Type.ime()", "the Android keyboard height is not forwarded; edge-to-edge may cover the composer"],
       ]) {
         if (!source.includes(needle)) fail(`MainActivity.kt has no ${needle} — ${why}`);
+      }
+    }
+    const application = join(main, "java", "io", "github", "colehank", "khor", "KhorApplication.kt");
+    if (!existsSync(application)) {
+      fail("KhorApplication.kt is missing — Rust may start before the Android store root is installed");
+    } else {
+      const source = readFileSync(application, "utf8");
+      for (const [needle, why] of [
+        ["attachBaseContext(base: Context)", "the environment is installed after Application startup"],
+        ['Os.setenv("KHOR_HOME", home, true)', "Rust's store would fall back to the read-only root on Android"],
+        ['Os.setenv("HOME", home, true)', "processes spawned by the app would inherit an unwritable home"],
+        ['Os.setenv("KHOR_ANDROID_ID", androidId, true)', "hardware::fingerprint cannot identify the phone across renames"],
+        ['Os.setenv("LANG", language, true)', "Rust's refusals would fall back to English on a Chinese phone"],
+        ['Os.setenv("KHOR_NAME", device, true)', "the phone would appear as localhost instead of its model name"],
+      ]) {
+        if (!source.includes(needle)) fail(`KhorApplication.kt has no ${needle} — ${why}`);
       }
     }
     const conf = JSON.parse(readFileSync(join(gui, "src-tauri", "tauri.conf.json"), "utf8"));

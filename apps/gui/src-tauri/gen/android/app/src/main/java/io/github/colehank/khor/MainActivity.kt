@@ -1,11 +1,8 @@
 package io.github.colehank.khor
 
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
-import android.system.Os
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
@@ -47,7 +44,6 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    installAndroidEnvironment()
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     onBackPressedDispatcher.addCallback(this, systemBack)
@@ -100,31 +96,4 @@ class MainActivity : TauriActivity() {
     view.evaluateJavascript(script, null)
   }
 
-  /**
-   * Rust starts inside [super.onCreate]. These variables are the Android
-   * equivalent of the iOS sandbox: HOME points at this app's private files
-   * directory, and the platform identity is handed over rather than read
-   * through a JNI bridge that khor-node does not otherwise need.
-   */
-  private fun installAndroidEnvironment() {
-    val home = filesDir.absolutePath
-    Os.setenv("HOME", home, true)
-    Os.setenv("KHOR_HOME", home, true)
-    val language = resources.configuration.locales[0].toLanguageTag().replace('-', '_')
-    if (language.isNotEmpty()) {
-      Os.setenv("LANG", language, true)
-    }
-    val device = Build.MODEL.trim().take(64)
-    if (device.isNotEmpty()) {
-      Os.setenv("KHOR_NAME", device, true)
-    }
-    val androidId = try {
-      Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
-    } catch (_: Throwable) {
-      null
-    }
-    if (!androidId.isNullOrBlank()) {
-      Os.setenv("KHOR_ANDROID_ID", androidId, true)
-    }
-  }
 }
