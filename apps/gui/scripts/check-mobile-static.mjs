@@ -1,5 +1,5 @@
 // Source contracts run on any host. This module never spawns a compiler.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export function checkMobileSources(gui) {
@@ -213,7 +213,7 @@ export function checkMobileSources(gui) {
   // the windows' interface style. Static — what it looks like is read in
   // the simulator (docs/IOS.md, `/Volumes/disk0/khor-wt-fix-shots/`).
   {
-    const body = /fn set_window_theme\([^)]*\)\s*\{([\s\S]*?)\n\}\n/.exec(lib)?.[1];
+    const body = /fn set_window_theme\([^)]*\)\s*\{([\s\S]*?)\r?\n\}\r?\n/.exec(lib)?.[1];
     if (body === undefined) {
       probeDead("no `fn set_window_theme` in src-tauri/src/lib.rs");
     } else if (!/#\[cfg\(target_os = "ios"\)\][\s\S]*wear_on_the_windows/.test(body)) {
@@ -260,6 +260,99 @@ export function checkMobileSources(gui) {
           fail(`\`${name}\` is declared snake_case and the face sends \`${camel}\`: send \`${arg}\``);
         }
       }
+    }
+  }
+
+  // ── 7) the Android app ─────────────────────────────────────────────
+  // The Android project is generated once and checked in, like `gen/apple`.
+  // These contracts are the ones whose absence is silent on a build: the
+  // app would launch (or not) without the permissions, backup exclusion,
+  // process environment, SAF picker or page-owned back handling.
+  {
+    const android = join(gui, "src-tauri", "gen", "android");
+    const main = join(android, "app", "src", "main");
+    const manifestPath = join(main, "AndroidManifest.xml");
+    if (!existsSync(manifestPath)) {
+      fail("src-tauri/gen/android is missing — run `npm run tauri -- android init` and keep the generated Android project");
+    } else {
+      const manifest = readFileSync(manifestPath, "utf8");
+      for (const [needle, why] of [
+        ["android.permission.INTERNET", "no network permission; no paired machine can be reached"],
+        ["android.permission.CAMERA", "no camera permission; pairing QR scanning cannot work"],
+        ["android.permission.POST_NOTIFICATIONS", "no notification permission; background finishes stay silent"],
+        ["android.permission.VIBRATE", "no vibration permission; haptics fail silently"],
+        ['android:allowBackup="false"', "Android backup could restore this phone's identity key onto another device"],
+        ['android:dataExtractionRules="@xml/data_extraction_rules"', "Android 12+ device transfer would bypass the backup opt-out"],
+        ['android:windowSoftInputMode="adjustResize"', "the soft keyboard overlays the composer instead of resizing the WebView"],
+      ]) {
+        if (!manifest.includes(needle)) fail(`${manifestPath} has no ${needle} — ${why}`);
+      }
+      if (!manifest.includes('android:usesCleartextTraffic="${usesCleartextTraffic}"')) {
+        fail("AndroidManifest.xml lost the debug-only cleartext placeholder — development builds cannot reach the Vite server");
+      }
+    }
+    const rules = join(main, "res", "xml", "data_extraction_rules.xml");
+    if (!existsSync(rules) || !/<exclude\s+domain="file"\s+path="\.khor"\s*\/>/.test(readFileSync(rules, "utf8"))) {
+      fail("src-tauri/gen/android/.../res/xml/data_extraction_rules.xml does not exclude the .khor store from device transfer");
+    }
+    const activity = join(main, "java", "io", "github", "colehank", "khor", "MainActivity.kt");
+    if (!existsSync(activity)) {
+      fail("Android MainActivity.kt is missing — `tauri android init` was not kept");
+    } else {
+      const source = readFileSync(activity, "utf8");
+      for (const [needle, why] of [
+        ['Os.setenv("KHOR_HOME", home, true)', "Rust's store would fall back to an unwritable home on Android"],
+        ['Os.setenv("HOME", home, true)', "processes spawned by the app would inherit an unwritable home"],
+        ['Os.setenv("KHOR_ANDROID_ID", androidId, true)', "hardware::fingerprint cannot identify the phone across renames"],
+        ['Os.setenv("LANG", language, true)', "Rust's refusals would fall back to English on a Chinese phone"],
+        ['Os.setenv("KHOR_NAME", device, true)', "the phone would appear as localhost instead of its model name"],
+        ["__khorAndroidBack", "system back would always background the app instead of navigating the page"],
+      ]) {
+        if (!source.includes(needle)) fail(`MainActivity.kt has no ${needle} — ${why}`);
+      }
+    }
+    const conf = JSON.parse(readFileSync(join(gui, "src-tauri", "tauri.conf.json"), "utf8"));
+    if (conf.bundle?.android?.minSdkVersion !== 24) {
+      fail("tauri.conf.json bundle.android.minSdkVersion must stay 24 — khor's Android floors (SAF, Tauri plugins) assume it");
+    }
+    const hardware = readFileSync(join(repo, "crates", "node", "src", "hardware.rs"), "utf8");
+    if (!hardware.includes('target_os = "android"') || !hardware.includes("KHOR_ANDROID_ID")) {
+      fail("crates/node/src/hardware.rs has no Android fingerprint path — Android ID was never read");
+    }
+    const nodeLib = readFileSync(join(repo, "crates", "node", "src", "lib.rs"), "utf8");
+    if (!nodeLib.includes('cfg!(any(target_os = "ios", target_os = "android"))')) {
+      fail("Node::claim_store_stamp still treats Android as a shared desktop home — an Android ID change would lock the phone out of its own store");
+    }
+    const plugin = join(gui, "native-files", "android", "src", "main", "java", "cloud", "khor", "files", "KhorFilesPlugin.kt");
+    if (!existsSync(plugin)) {
+      fail("Android native adapter KhorFilesPlugin.kt is missing");
+    } else {
+      const source = readFileSync(plugin, "utf8");
+      for (const name of ["open", "openUrl", "pickFolders", "vibrate", "setSystemBars"]) {
+        if (!source.includes(`fun ${name}(invoke: Invoke)`)) fail(`KhorFilesPlugin.kt has no ${name} command — the Android native adapter is incomplete`);
+      }
+      const pluginGradle = readFileSync(join(gui, "native-files", "android", "build.gradle.kts"), "utf8");
+      if (!pluginGradle.includes('documentfile:documentfile')) fail("native-files/android/build.gradle.kts lost the DocumentFile dependency for SAF folder copies");
+    }
+    const api = readFileSync(join(gui, "src", "api.ts"), "utf8");
+    const nativeFolders = /export const nativeFolders\s*=\s*[\s\S]*?;/.exec(api)?.[0] ?? "";
+    if (nativeFolders.includes("/Android/i.test(navigator.userAgent)")) {
+      fail("api.ts nativeFolders still excludes Android — the native SAF folder picker is unreachable");
+    }
+    const app = readFileSync(join(gui, "src", "App.tsx"), "utf8");
+    if (!app.includes("__khorAndroidBack")) {
+      fail("App.tsx never installs __khorAndroidBack — MainActivity's back callback cannot move the page");
+    }
+    const res = join(main, "res");
+    for (const rel of [
+      "mipmap-anydpi-v26/ic_launcher.xml",
+      "mipmap-anydpi-v26/ic_launcher_round.xml",
+      "values/ic_launcher_background.xml",
+      "mipmap-xxxhdpi/ic_launcher.png",
+      "mipmap-xxxhdpi/ic_launcher_round.png",
+      "mipmap-xxxhdpi/ic_launcher_foreground.png",
+    ]) {
+      if (!existsSync(join(res, ...rel.split("/")))) fail(`Android launcher resource ${rel} is missing — run scripts/android_icon.py`);
     }
   }
 

@@ -2369,7 +2369,9 @@ export const termDropItems = (id: string, lease: string, items: DropItem[], into
 export const termDropFolder = (name: string, dirs: string[]) => call<string>("term_drop_folder", { name, dirs });
 /** Releases only app-owned selection tokens, without cancelling a different transfer. */
 export const termDropForget = (paths: string[]) => call<null>("term_drop_forget", { paths });
-export const nativeFolders = () => inApp && (windowTransport !== undefined || !bridge) && !/Android/i.test(navigator.userAgent);
+/** Native folder picking: desktop, iOS and Android (SAF) all hand back real
+    local staging paths; browser faces keep the in-page directory picker. */
+export const nativeFolders = () => inApp && (windowTransport !== undefined || !bridge);
 export const termPickFolders = () => call<string[]>("term_pick_folders");
 /** How far this terminal's drop has got, 0 to 1, or `null` when none is
     under way (item 60): what its pill's line draws. */

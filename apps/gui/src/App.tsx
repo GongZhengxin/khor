@@ -2923,6 +2923,32 @@ export default function App() {
   // the bubble phase, and it is still in the document when this asks).
   const backKey = useRef(swipeBack);
   backKey.current = settingsOpen ? null : swipeBack;
+  // **Android's hardware/gesture back** asks the page before MainActivity
+  // backgrounds the task. It goes where a left-edge swipe goes; an open
+  // dialog, menu or listbox gets Escape first so back closes the nearest
+  // surface instead of leaving the whole page.
+  const androidBack = useRef(swipeBack);
+  androidBack.current = swipeBack;
+  useEffect(() => {
+    const host = window as unknown as { __khorAndroidBack?: () => boolean };
+    const back = () => {
+      const surface = document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-deck-selector], [data-mobile-content-sheet]');
+      if (surface) {
+        const focused = document.activeElement;
+        const target = focused instanceof HTMLElement && focused !== document.body ? focused : document.body;
+        target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+        return true;
+      }
+      const go = androidBack.current;
+      if (!go) return false;
+      go();
+      return true;
+    };
+    host.__khorAndroidBack = back;
+    return () => {
+      if (host.__khorAndroidBack === back) delete host.__khorAndroidBack;
+    };
+  }, []);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;

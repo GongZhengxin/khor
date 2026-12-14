@@ -1039,10 +1039,26 @@ fn page_icons() -> std::collections::BTreeMap<String, String> {
     khor_gui_core::web::page_icons(&Node::root_from_env())
 }
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 #[tauri::command]
 fn open_link(url: String) -> Result<(), String> {
     khor_gui_core::web::open_link(&url)
+}
+
+/// Android's half: the URL is validated by the same system-target rule and
+/// handed to the system browser through the native adapter. The command
+/// stays synchronous; the plugin invoke runs on the async pool so it never
+/// blocks the Android main thread waiting on itself.
+#[cfg(target_os = "android")]
+#[tauri::command]
+fn open_link(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    khor_gui_core::web::system_target(&url)?;
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = tauri_plugin_khor_files::open_url(&app, &url).await {
+            eprintln!("khor android open link: {error}");
+        }
+    });
+    Ok(())
 }
 
 /// The phone's half (docs/IOS.md 第二步): **the system opens the page**,
@@ -1689,7 +1705,14 @@ fn bell_haptic(app: tauri::AppHandle) {
             }
         });
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = tauri_plugin_khor_files::vibrate(&app, "bell").await;
+        });
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let _ = app;
 }
 
@@ -1821,7 +1844,14 @@ fn haptic(app: tauri::AppHandle, kind: String) {
             }
         });
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    {
+        let kind = kind.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = tauri_plugin_khor_files::vibrate(&app, &kind).await;
+        });
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let _ = (app, kind);
 }
 
@@ -1874,7 +1904,14 @@ fn joy_haptic(app: tauri::AppHandle, kind: String) {
             });
         });
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    {
+        let kind = kind.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = tauri_plugin_khor_files::vibrate(&app, &kind).await;
+        });
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let _ = (app, kind);
 }
 
@@ -4231,7 +4268,46 @@ async fn term_pick_folders(
     {
         phone_files::pick(app, window).await
     }
-    #[cfg(not(any(desktop, target_os = "ios")))]
+    #[cfg(target_os = "android")]
+    {
+        let _ = window;
+        let picked = tauri_plugin_khor_files::pick_folders(&app)
+            .await
+            .map_err(|error| {
+                eprintln!("khor android folder picker: {error}");
+                if error.contains("already open") {
+                    khor_catalog::msg::folder_picker_busy().to_owned()
+                } else {
+                    khor_catalog::msg::folder_picker_unavailable().to_owned()
+                }
+            })?;
+        let root = Node::root_from_env();
+        let mut staged = Vec::new();
+        let mut failure: Option<String> = None;
+        for source in picked.paths {
+            let path = std::path::PathBuf::from(&source);
+            match khor_gui_core::term::term_drop_stage_native(&root, &path) {
+                Ok(staged_path) => staged.push(staged_path),
+                Err(error) => {
+                    failure.get_or_insert(error);
+                }
+            }
+        }
+        for batch in picked.batches {
+            if let Err(error) = std::fs::remove_dir_all(&batch) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("khor android folder picker cleanup: {error}");
+                }
+            }
+        }
+        if let Some(error) = failure {
+            khor_gui_core::term::term_drop_forget(&root, &staged);
+            Err(error)
+        } else {
+            Ok(staged)
+        }
+    }
+    #[cfg(not(any(desktop, target_os = "ios", target_os = "android")))]
     {
         let _ = (app, window);
         Err(khor_catalog::msg::folder_picker_unavailable().to_owned())
@@ -4780,7 +4856,18 @@ fn set_window_theme(app: tauri::AppHandle, theme: String) {
     {
         let _ = app.run_on_main_thread(move || wear_on_the_windows(&theme));
     }
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    #[cfg(target_os = "android")]
+    {
+        let dark = match theme.as_str() {
+            "dark" => Some(true),
+            "light" => Some(false),
+            _ => None,
+        };
+        tauri::async_runtime::spawn(async move {
+            let _ = tauri_plugin_khor_files::set_system_bars(&app, dark).await;
+        });
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
     let _ = (app, theme);
 }
 
