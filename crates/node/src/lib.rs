@@ -1986,7 +1986,12 @@ impl Node {
         let home = std::env::home_dir().unwrap_or_else(|| PathBuf::from("."));
         #[cfg(target_os = "ios")]
         return Self::sandbox_root(&home);
-        #[cfg(not(target_os = "ios"))]
+        // Android's entry activity points HOME at the app's private files dir
+        // and sets KHOR_HOME to the same place. There is no shared home to
+        // search for side rooms, so the diagnostic path agrees with the store.
+        #[cfg(target_os = "android")]
+        return home;
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
         Self::store_under(&home)
     }
 

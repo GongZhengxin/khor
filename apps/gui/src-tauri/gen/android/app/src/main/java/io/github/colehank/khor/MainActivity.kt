@@ -2,14 +2,28 @@ package io.github.colehank.khor
 
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.system.Os
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import java.util.Locale
 
 class MainActivity : TauriActivity() {
   private var content: WebView? = null
+  private var latestInsets: Insets? = null
+
+  private data class Insets(
+    val top: Float,
+    val bottom: Float,
+    val left: Float,
+    val right: Float,
+    val ime: Float,
+  )
 
   private val systemBack = object : OnBackPressedCallback(true) {
     override fun handleOnBackPressed() {
@@ -42,6 +56,48 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     content = webView
     super.onWebViewCreate(webView)
+    // Edge-to-edge WebView does not reliably expose env(safe-area-inset-*)
+    // and may ignore interactive-widget=resizes-content. Forward the real
+    // system-bar and IME insets to viewport.ts, which owns the shell's
+    // height and safe variables for both phones.
+    ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, insets ->
+      val density = resources.displayMetrics.density
+      val bars = insets.getInsets(
+        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+      )
+      val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+      latestInsets = Insets(
+        bars.top / density,
+        bars.bottom / density,
+        bars.left / density,
+        bars.right / density,
+        ime.bottom / density,
+      )
+      pushInsets()
+      insets
+    }
+    ViewCompat.requestApplyInsets(window.decorView)
+    // The first insets can arrive before the page bundle has defined the
+    // callback; a few delayed pushes cover a cold or slow first load.
+    val handler = Handler(Looper.getMainLooper())
+    for (delay in longArrayOf(0L, 250L, 800L, 1800L, 3500L)) {
+      handler.postDelayed({ pushInsets() }, delay)
+    }
+  }
+
+  private fun pushInsets() {
+    val view = content ?: return
+    val insets = latestInsets ?: return
+    val script = String.format(
+      Locale.US,
+      "window.__khorAndroidInsets && window.__khorAndroidInsets(%.2f,%.2f,%.2f,%.2f,%.2f)",
+      insets.top,
+      insets.bottom,
+      insets.left,
+      insets.right,
+      insets.ime,
+    )
+    view.evaluateJavascript(script, null)
   }
 
   /**

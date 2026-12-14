@@ -83,13 +83,50 @@ pub async fn open_url<R: tauri::Runtime>(
     use tauri::Manager;
     app.state::<Files<R>>()
         .0
-        .run_mobile_plugin_async::<serde_json::Value>(
-            "openUrl",
-            serde_json::json!({ "url": url }),
-        )
+        .run_mobile_plugin_async::<serde_json::Value>("openUrl", serde_json::json!({ "url": url }))
         .await
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "android")]
+pub async fn save_as<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    path: &std::path::Path,
+    name: &str,
+) -> Result<bool, String> {
+    use tauri::Manager;
+    let path = path.to_string_lossy();
+    let value = app
+        .state::<Files<R>>()
+        .0
+        .run_mobile_plugin_async::<serde_json::Value>(
+            "saveAs",
+            serde_json::json!({ "path": path, "name": name }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(value
+        .get("saved")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false))
+}
+
+#[cfg(target_os = "android")]
+pub async fn pick_file<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> Result<Option<String>, String> {
+    use tauri::Manager;
+    let value = app
+        .state::<Files<R>>()
+        .0
+        .run_mobile_plugin_async::<serde_json::Value>("pickFile", serde_json::json!({}))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(value
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned))
 }
 
 #[cfg(target_os = "android")]

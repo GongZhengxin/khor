@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.activity.result.ActivityResult
 import androidx.core.content.FileProvider
@@ -36,6 +37,12 @@ class OpenArgs { lateinit var path: String }
 class OpenUrlArgs { lateinit var url: String }
 
 @InvokeArg
+class SaveAsArgs {
+    lateinit var path: String
+    lateinit var name: String
+}
+
+@InvokeArg
 class VibrateArgs { lateinit var kind: String }
 
 @InvokeArg
@@ -45,6 +52,11 @@ class SystemBarsArgs { var dark: Boolean? = null }
 class KhorFilesPlugin(private val activity: Activity) : Plugin(activity) {
     @Volatile
     private var picking = false
+
+    @Volatile
+    private var saving = false
+
+    private var saveSource: File? = null
 
     @Command
     fun open(invoke: Invoke) {
@@ -70,6 +82,87 @@ class KhorFilesPlugin(private val activity: Activity) : Plugin(activity) {
                 invoke.reject("No app can open this file")
             } catch (e: Exception) {
                 invoke.reject(e.message ?: "File opening failed")
+            }
+        }
+    }
+
+    /**
+     * "Save a copy" for exports and downloads. The system document creator
+     * chooses the destination; khor only writes the bytes of an app-owned
+     * cache file into the returned URI. ACTION_CREATE_DOCUMENT is the right
+     * semantic for file_handoff_save; ACTION_VIEW stays for "open with".
+     */
+    @Command
+    fun saveAs(invoke: Invoke) {
+        if (saving) {
+            invoke.reject("A save dialog is already open")
+            return
+        }
+        val args = invoke.parseArgs(SaveAsArgs::class.java)
+        val source = File(args.path).canonicalFile
+        val roots = listOf(activity.cacheDir.canonicalFile, activity.filesDir.canonicalFile)
+        if (!source.isFile || roots.none { source.path.startsWith(it.path + File.separator) }) {
+            invoke.reject("File is outside the app cache")
+            return
+        }
+        saving = true
+        saveSource = source
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mimeFor(args.name.ifBlank { source.name })
+            putExtra(Intent.EXTRA_TITLE, args.name.ifBlank { source.name })
+        }
+        try {
+            startActivityForResult(invoke, intent, "saveAsResult")
+        } catch (e: Exception) {
+            saving = false
+            saveSource = null
+            invoke.reject(e.message ?: "Cannot open the save dialog")
+        }
+    }
+
+    @ActivityCallback
+    fun saveAsResult(invoke: Invoke, result: ActivityResult) {
+        val source = saveSource
+        saveSource = null
+        when (result.resultCode) {
+            Activity.RESULT_CANCELED -> {
+                saving = false
+                resolveSaved(invoke, false)
+                return
+            }
+            Activity.RESULT_OK -> {}
+            else -> {
+                saving = false
+                invoke.reject("Save dialog failed")
+                return
+            }
+        }
+        val uri = result.data?.data
+        if (uri == null || source == null) {
+            saving = false
+            invoke.reject("Save dialog returned no destination")
+            return
+        }
+        thread(name = "khor-save-as") {
+            var failure: String? = null
+            try {
+                val output = activity.contentResolver.openOutputStream(uri)
+                    ?: throw IOException("Cannot open the destination")
+                output.use { sink ->
+                    source.inputStream().use { input -> input.copyTo(sink) }
+                }
+            } catch (e: Exception) {
+                failure = e.message ?: "Cannot write the file"
+            }
+            val error = failure
+            activity.runOnUiThread {
+                saving = false
+                if (error == null) {
+                    resolveSaved(invoke, true)
+                } else {
+                    invoke.reject(error)
+                }
             }
         }
     }
@@ -190,6 +283,81 @@ class KhorFilesPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    /** Single-file SAF picker for SSH keys; the copy lives in app-private storage. */
+    @Command
+    fun pickFile(invoke: Invoke) {
+        if (picking) {
+            invoke.reject("A picker is already open")
+            return
+        }
+        picking = true
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivityForResult(invoke, intent, "pickFileResult")
+        } catch (e: Exception) {
+            picking = false
+            invoke.reject(e.message ?: "Cannot open the file picker")
+        }
+    }
+
+    @ActivityCallback
+    fun pickFileResult(invoke: Invoke, result: ActivityResult) {
+        when (result.resultCode) {
+            Activity.RESULT_CANCELED -> {
+                picking = false
+                resolvePicked(invoke, null)
+                return
+            }
+            Activity.RESULT_OK -> {}
+            else -> {
+                picking = false
+                invoke.reject("File picker failed")
+                return
+            }
+        }
+        val uri = result.data?.data
+        if (uri == null) {
+            picking = false
+            invoke.reject("File picker returned no file")
+            return
+        }
+        thread(name = "khor-pick-file") {
+            var ready: String? = null
+            var failure: String? = null
+            val folder = File(activity.filesDir, "khor-imports/${UUID.randomUUID()}")
+            try {
+                val target = File(folder, safeName(displayName(uri), "file"))
+                val parent = target.parentFile
+                if (parent == null || (!parent.mkdirs() && !parent.isDirectory)) {
+                    throw IOException("Cannot stage the selected file")
+                }
+                val input = activity.contentResolver.openInputStream(uri)
+                    ?: throw IOException("Cannot read the selected file")
+                input.use { stream ->
+                    target.outputStream().use { output -> stream.copyTo(output) }
+                }
+                ready = target.absolutePath
+            } catch (e: Exception) {
+                failure = e.message ?: "Cannot read the selected file"
+                folder.deleteRecursively()
+            }
+            val path = ready
+            val error = failure
+            activity.runOnUiThread {
+                picking = false
+                if (path != null && error == null) {
+                    resolvePicked(invoke, path)
+                } else {
+                    invoke.reject(error ?: "Cannot read the selected file")
+                }
+            }
+        }
+    }
+
     /** A lightweight system haptic for selection, success, warning and bell. */
     @Command
     fun vibrate(invoke: Invoke) {
@@ -235,8 +403,8 @@ class KhorFilesPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(SystemBarsArgs::class.java)
         activity.runOnUiThread {
             try {
-                val night = (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK)
-                    == Configuration.UI_MODE_NIGHT_YES
+                val night = (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                    Configuration.UI_MODE_NIGHT_YES
                 val dark = args.dark ?: night
                 val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
                 controller.isAppearanceLightStatusBars = !dark
@@ -253,6 +421,46 @@ class KhorFilesPlugin(private val activity: Activity) : Plugin(activity) {
         response.put("paths", JSArray())
         response.put("batches", JSArray())
         invoke.resolve(response)
+    }
+
+    private fun resolveSaved(invoke: Invoke, saved: Boolean) {
+        val response = JSObject()
+        response.put("saved", saved)
+        invoke.resolve(response)
+    }
+
+    private fun resolvePicked(invoke: Invoke, path: String?) {
+        val response = JSObject()
+        response.put("path", path)
+        invoke.resolve(response)
+    }
+
+    private fun displayName(uri: Uri): String {
+        try {
+            val projection = arrayOf(OpenableColumns.DISPLAY_NAME)
+            activity.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (index >= 0) {
+                        val name = cursor.getString(index)
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return uri.lastPathSegment ?: "file"
+    }
+
+    private fun mimeFor(name: String): String {
+        val extension = name.substringAfterLast('.', "").lowercase()
+        return when (extension) {
+            "md", "markdown" -> "text/markdown"
+            "csv" -> "text/csv"
+            "json" -> "application/json"
+            else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+                ?: "application/octet-stream"
+        }
     }
 
     private fun copyTree(source: DocumentFile, target: File, depth: Int) {

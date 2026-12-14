@@ -42,6 +42,9 @@ export function hereHosts(devices: DeviceRow[]): boolean {
     The Mac app and the web face answer yes; the web face says why a page
     needs the app when one is opened (`openPage`). */
 export const pagesHere: boolean = (() => {
+  // Android has no embedded native page yet (`page-needs-desktop`):
+  // links go to the system browser and no machine offers a borrowed page.
+  const androidApp = /\bAndroid\b/i.test(navigator.userAgent) && "__TAURI_INTERNALS__" in window;
   const ios = /\b(?:iPhone|iPad|iPod)\b.*? OS (\d+)_/.exec(navigator.userAgent);
-  return ios === null || Number(ios[1]) >= 17;
+  return !androidApp && (ios === null || Number(ios[1]) >= 17);
 })();

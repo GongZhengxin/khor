@@ -290,6 +290,13 @@ export function checkMobileSources(gui) {
       if (!manifest.includes('android:usesCleartextTraffic="${usesCleartextTraffic}"')) {
         fail("AndroidManifest.xml lost the debug-only cleartext placeholder — development builds cannot reach the Vite server");
       }
+      if (manifest.includes("androidx.core.content.FileProvider")) {
+        fail("AndroidManifest.xml declares a second androidx FileProvider — the native-files plugin owns ${applicationId}.khor.files and the merger refuses duplicate provider authorities");
+      }
+    }
+    const pluginManifest = readFileSync(join(gui, "native-files", "android", "src", "main", "AndroidManifest.xml"), "utf8");
+    if (!pluginManifest.includes("${applicationId}.khor.files")) {
+      fail("native-files AndroidManifest.xml lost its FileProvider authority — opening originals or saving copies cannot grant the receiver access");
     }
     const rules = join(main, "res", "xml", "data_extraction_rules.xml");
     if (!existsSync(rules) || !/<exclude\s+domain="file"\s+path="\.khor"\s*\/>/.test(readFileSync(rules, "utf8"))) {
@@ -307,6 +314,8 @@ export function checkMobileSources(gui) {
         ['Os.setenv("LANG", language, true)', "Rust's refusals would fall back to English on a Chinese phone"],
         ['Os.setenv("KHOR_NAME", device, true)', "the phone would appear as localhost instead of its model name"],
         ["__khorAndroidBack", "system back would always background the app instead of navigating the page"],
+        ["__khorAndroidInsets", "safe-area and IME insets never reach viewport.ts"],
+        ["WindowInsetsCompat.Type.ime()", "the Android keyboard height is not forwarded; edge-to-edge may cover the composer"],
       ]) {
         if (!source.includes(needle)) fail(`MainActivity.kt has no ${needle} — ${why}`);
       }
@@ -323,12 +332,16 @@ export function checkMobileSources(gui) {
     if (!nodeLib.includes('cfg!(any(target_os = "ios", target_os = "android"))')) {
       fail("Node::claim_store_stamp still treats Android as a shared desktop home — an Android ID change would lock the phone out of its own store");
     }
+    const tree = readFileSync(join(repo, "crates", "node", "src", "tree.rs"), "utf8");
+    if (!/cfg!\(all\(target_arch = "aarch64", target_pointer_width = "64"\)\)/.test(tree) || !tree.includes("RENAME_NOREPLACE")) {
+      fail("crates/node/src/tree.rs has no Android exclusive-rename syscall — SAF folder staging and received directories fail on Android");
+    }
     const plugin = join(gui, "native-files", "android", "src", "main", "java", "cloud", "khor", "files", "KhorFilesPlugin.kt");
     if (!existsSync(plugin)) {
       fail("Android native adapter KhorFilesPlugin.kt is missing");
     } else {
       const source = readFileSync(plugin, "utf8");
-      for (const name of ["open", "openUrl", "pickFolders", "vibrate", "setSystemBars"]) {
+      for (const name of ["open", "openUrl", "saveAs", "pickFile", "pickFolders", "vibrate", "setSystemBars"]) {
         if (!source.includes(`fun ${name}(invoke: Invoke)`)) fail(`KhorFilesPlugin.kt has no ${name} command — the Android native adapter is incomplete`);
       }
       const pluginGradle = readFileSync(join(gui, "native-files", "android", "build.gradle.kts"), "utf8");
@@ -339,9 +352,30 @@ export function checkMobileSources(gui) {
     if (nativeFolders.includes("/Android/i.test(navigator.userAgent)")) {
       fail("api.ts nativeFolders still excludes Android — the native SAF folder picker is unreachable");
     }
+    const here = readFileSync(join(gui, "src", "lib", "here.ts"), "utf8");
+    if (!here.includes("androidApp") || !here.includes("__TAURI_INTERNALS__")) {
+      fail("lib/here.ts does not exclude the Android app from pagesHere — links open a page that always refuses on Android");
+    }
+    const opener = readFileSync(join(gui, "src", "lib", "viewport.ts"), "utf8");
+    if (!opener.includes("__khorAndroidInsets") || !opener.includes("androidInsets?.ime")) {
+      fail("lib/viewport.ts lost the Android inset/IME bridge — safe areas or the keyboard fall back to zero");
+    }
     const app = readFileSync(join(gui, "src", "App.tsx"), "utf8");
     if (!app.includes("__khorAndroidBack")) {
       fail("App.tsx never installs __khorAndroidBack — MainActivity's back callback cannot move the page");
+    }
+    if (!app.includes("openSystemUrl(url)") || !app.includes("openSystemUrl(u)")) {
+      fail("App.tsx does not route page links to the system browser on Android");
+    }
+    if (!app.includes("[data-attachment-picker]")) {
+      fail("App.tsx back handling does not treat the terminal attachment panel as a closable surface");
+    }
+    const rustLib = readFileSync(join(gui, "src-tauri", "src", "lib.rs"), "utf8");
+    if (!rustLib.includes("tauri_plugin_khor_files::save_as") || !rustLib.includes("tauri_plugin_khor_files::pick_file")) {
+      fail("src-tauri/src/lib.rs lost the Android SAF save or file-pick branch");
+    }
+    if (!rustLib.includes("async fn open_link(app: tauri::AppHandle")) {
+      fail("Android open_link is not async — its plugin round-trip would block the main thread and swallow errors");
     }
     const res = join(main, "res");
     for (const rel of [

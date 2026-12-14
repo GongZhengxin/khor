@@ -69,7 +69,8 @@ import { LandingStrip } from "@/components/LandingStrip";
 import { ListPane } from "@/components/ListPane";
 import { type OmniAxis } from "@/components/Omnibox";
 import { useCodeWindow } from "@/components/CodeWindow";
-import { HereHostsProvider, hereHosts } from "@/lib/here";
+import { HereHostsProvider, hereHosts, pagesHere } from "@/lib/here";
+import { openSystemUrl } from "@/lib/client-opener";
 import { PaneBar, type PaneAction } from "@/components/PaneBar";
 import { StatusBar } from "@/components/StatusBar";
 import { GlassCircle } from "@/components/Glass";
@@ -1834,6 +1835,10 @@ export default function App() {
       this one — so a page here opened with no machine and the pill asked
       for one and an address. */
   const openUrlMain = (machine: string, url: string, column: boolean, device?: string) => requestNavigation(() => {
+    if (!pagesHere) {
+      void openSystemUrl(url).catch(() => {});
+      return;
+    }
     if (column && selectedRow) return openContent("page", device || machine || selectedRow.home, url);
     const d = devices.find((x) => device !== undefined && x.id === device) ?? (machine === "" ? null : devices.find((x) => x.name === machine));
     // Leaving the editor and creating a browsing tab are one approved act.
@@ -1850,6 +1855,10 @@ export default function App() {
     };
     const url = (e: Event) => {
       const { machine, url: u, session } = (e as CustomEvent<{ machine: string; url: string;session?:string }>).detail;
+      if (!pagesHere) {
+        void openSystemUrl(u).catch(() => {});
+        return;
+      }
       openUrlRef.current(machine, u,session);
     };
     window.addEventListener(OPEN_PATH_EVENT, path);
@@ -2915,7 +2924,9 @@ export default function App() {
             ? fileBack.go
             : () => setScreen("list");
   const [swipeHost, setSwipeHost] = useState<HTMLDivElement | null>(null);
-  const revealing = useEdgeSwipe(swipeHost, swipeBack);
+  // Android 10+ owns the edge-back gesture at the system level and reports
+  // it through MainActivity; a second left-edge handler would race it.
+  const revealing = useEdgeSwipe(swipeHost, /\bAndroid\b/i.test(navigator.userAgent) ? null : swipeBack);
   // **Esc is the same way back** (UX-7, keyboard only): a narrow screen's
   // ‹, for someone without a pointer. Only where nothing nearer wants the
   // key — a field or the terminal keeps Esc (a shell needs it), and an
@@ -2932,10 +2943,12 @@ export default function App() {
   useEffect(() => {
     const host = window as unknown as { __khorAndroidBack?: () => boolean };
     const back = () => {
-      const surface = document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-deck-selector], [data-mobile-content-sheet]');
+      const surface = document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-deck-selector], [data-mobile-content-sheet], [data-attachment-picker]');
       if (surface) {
-        const focused = document.activeElement;
-        const target = focused instanceof HTMLElement && focused !== document.body ? focused : document.body;
+        // Dispatch on the surface itself: Radix menus/dialogs observe the
+        // document, while the terminal's attachment panel owns an onKeyDown
+        // handler that receives the escaping event only from inside it.
+        const target = surface instanceof HTMLElement ? surface : document.body;
         target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
         return true;
       }

@@ -874,13 +874,23 @@ async fn open_copy_id(ask: khor_gui_core::add::LoginAsk) -> Result<String, Strin
 /// path only — the key is never read here. `None` = cancelled.
 #[tauri::command]
 async fn pick_key_file(app: tauri::AppHandle) -> Option<String> {
-    use tauri_plugin_dialog::DialogExt;
-    let mut pick = app.dialog().file();
-    if let Some(home) = std::env::home_dir() {
-        pick = pick.set_directory(home.join(".ssh"));
+    #[cfg(target_os = "android")]
+    {
+        return tauri_plugin_khor_files::pick_file(&app)
+            .await
+            .ok()
+            .flatten();
     }
-    let picked = pick.blocking_pick_file()?;
-    picked.into_path().ok().map(|p| p.display().to_string())
+    #[cfg(not(target_os = "android"))]
+    {
+        use tauri_plugin_dialog::DialogExt;
+        let mut pick = app.dialog().file();
+        if let Some(home) = std::env::home_dir() {
+            pick = pick.set_directory(home.join(".ssh"));
+        }
+        let picked = pick.blocking_pick_file()?;
+        picked.into_path().ok().map(|p| p.display().to_string())
+    }
 }
 
 /// 经由's ProxyCommand line (`khor_gui_core::proxy_line`): shown with a
@@ -1046,19 +1056,14 @@ fn open_link(url: String) -> Result<(), String> {
 }
 
 /// Android's half: the URL is validated by the same system-target rule and
-/// handed to the system browser through the native adapter. The command
-/// stays synchronous; the plugin invoke runs on the async pool so it never
-/// blocks the Android main thread waiting on itself.
+/// handed to the system browser through the native adapter. Async keeps the
+/// plugin round-trip off the Android main thread and preserves failures for
+/// the face instead of only logging them.
 #[cfg(target_os = "android")]
 #[tauri::command]
-fn open_link(app: tauri::AppHandle, url: String) -> Result<(), String> {
+async fn open_link(app: tauri::AppHandle, url: String) -> Result<(), String> {
     khor_gui_core::web::system_target(&url)?;
-    tauri::async_runtime::spawn(async move {
-        if let Err(error) = tauri_plugin_khor_files::open_url(&app, &url).await {
-            eprintln!("khor android open link: {error}");
-        }
-    });
-    Ok(())
+    tauri_plugin_khor_files::open_url(&app, &url).await
 }
 
 /// The phone's half (docs/IOS.md 第二步): **the system opens the page**,
@@ -1308,7 +1313,17 @@ async fn file_handoff_save(
     })
     .await
     .map_err(|error| error.to_string())?;
-    #[cfg(not(desktop))]
+    #[cfg(target_os = "android")]
+    {
+        let source = khor_gui_core::file_handoff::ready_path(&Node::root_from_env(), &id)?;
+        let name = source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("export")
+            .to_owned();
+        return tauri_plugin_khor_files::save_as(&app, &source, &name).await;
+    }
+    #[cfg(not(any(desktop, target_os = "android")))]
     file_handoff_open(app, webview, id).await
 }
 
@@ -4389,7 +4404,13 @@ fn pick_desktop_paths(app: &tauri::AppHandle, folders: bool) -> Result<Vec<Strin
 async fn pick_paths(app: tauri::AppHandle) -> Result<Vec<String>, String> {
     #[cfg(desktop)]
     return pick_desktop_paths(&app, false);
-    #[cfg(not(desktop))]
+    #[cfg(target_os = "android")]
+    {
+        return tauri_plugin_khor_files::pick_file(&app)
+            .await
+            .map(|picked| picked.into_iter().collect());
+    }
+    #[cfg(not(any(desktop, target_os = "android")))]
     {
         use tauri_plugin_dialog::DialogExt;
         app.dialog()
