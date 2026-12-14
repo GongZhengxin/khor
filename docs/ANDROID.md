@@ -197,3 +197,8 @@ Tauri CLI 在 Rust 库编完、准备把 `.so` 符号链接进 `jniLibs` 时被
 **未执行**：真机/模拟器安装与启动、相机扫码、SAF 选择器与另存、通知权限、
 软键盘与安全区实际几何、系统返回手势、触觉、切网/后台恢复、外部应用打开。
 本机未连接 Android 设备，也未安装模拟器系统镜像。
+
+**宿主机编译检查**：`cargo check --locked -p khor-gui`（Windows 宿主 target）
+未完成：本机 rustc 1.95.0 在编译 `winapi`/`windows` 依赖 crate 时以
+`STATUS_STACK_BUFFER_OVERRUN` 崩溃，失败发生在进入 `khor-gui` 之前，
+不能算作本轮 Rust 改动的回归结果；Android target 的完整编译与 APK 组装已通过。
