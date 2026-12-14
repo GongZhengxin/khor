@@ -389,6 +389,10 @@ export function checkMobileSources(gui) {
     if (!here.includes("androidApp") || !here.includes("__TAURI_INTERNALS__")) {
       fail("lib/here.ts does not exclude the Android app from pagesHere — links open a page that always refuses on Android");
     }
+    const viteConfig = readFileSync(join(gui, "vite.config.ts"), "utf8");
+    if (!viteConfig.includes("TAURI_ENV_PLATFORM") || !viteConfig.includes('"chrome74"')) {
+      fail("vite.config.ts lost the Android chrome74 build target — Android 10's stock WebView 74 cannot parse optional chaining and shows a blank page");
+    }
     const opener = readFileSync(join(gui, "src", "lib", "viewport.ts"), "utf8");
     if (!opener.includes("__khorAndroidInsets") || !opener.includes("androidInsets?.ime")) {
       fail("lib/viewport.ts lost the Android inset/IME bridge — safe areas or the keyboard fall back to zero");
