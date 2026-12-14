@@ -876,6 +876,7 @@ async fn open_copy_id(ask: khor_gui_core::add::LoginAsk) -> Result<String, Strin
 async fn pick_key_file(app: tauri::AppHandle) -> Option<String> {
     #[cfg(target_os = "android")]
     {
+        let _system_ui = AndroidSystemUiGuard::enter();
         return tauri_plugin_khor_files::pick_file(&app)
             .await
             .ok()
@@ -1315,6 +1316,7 @@ async fn file_handoff_save(
     .map_err(|error| error.to_string())?;
     #[cfg(target_os = "android")]
     {
+        let _system_ui = AndroidSystemUiGuard::enter();
         let source = khor_gui_core::file_handoff::ready_path(&Node::root_from_env(), &id)?;
         let name = source
             .file_name()
@@ -1684,6 +1686,8 @@ async fn term_wait(
 /// reason.
 #[tauri::command]
 async fn notify_finished(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    let _system_ui = AndroidSystemUiGuard::enter();
     off_main(move || {
         use tauri_plugin_notification::{NotificationExt, PermissionState};
         let n = app.notification();
@@ -4295,6 +4299,7 @@ async fn term_pick_folders(
     #[cfg(target_os = "android")]
     {
         let _ = window;
+        let _system_ui = AndroidSystemUiGuard::enter();
         let picked = tauri_plugin_khor_files::pick_folders(&app)
             .await
             .map_err(|error| {
@@ -4415,6 +4420,7 @@ async fn pick_paths(app: tauri::AppHandle) -> Result<Vec<String>, String> {
     return pick_desktop_paths(&app, false);
     #[cfg(target_os = "android")]
     {
+        let _system_ui = AndroidSystemUiGuard::enter();
         return tauri_plugin_khor_files::pick_file(&app)
             .await
             .map(|picked| picked.into_iter().collect());
@@ -5582,6 +5588,31 @@ mod push_grace {
 static ANDROID_FRONT: std::sync::OnceLock<std::sync::mpsc::Sender<Front>> =
     std::sync::OnceLock::new();
 
+/// System document pickers, save panels and permission prompts pause the
+/// Activity while the person is still using this app. Keep the resident's
+/// ears during our own system-UI round trips; a real trip to the browser or
+/// home still suspends normally (neither takes this guard).
+#[cfg(target_os = "android")]
+static ANDROID_SYSTEM_UI: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(target_os = "android")]
+struct AndroidSystemUiGuard;
+
+#[cfg(target_os = "android")]
+impl AndroidSystemUiGuard {
+    fn enter() -> Self {
+        ANDROID_SYSTEM_UI.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self
+    }
+}
+
+#[cfg(target_os = "android")]
+impl Drop for AndroidSystemUiGuard {
+    fn drop(&mut self) {
+        ANDROID_SYSTEM_UI.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// Kotlin's default-network callback calls this through JNI. The resident
 /// hears the path changed without depending on the (possibly paused) page;
 /// the same wake the iPhone's `nw_path_monitor` sends.
@@ -6246,7 +6277,11 @@ pub fn run() {
                     tauri::WindowEvent::Resumed => Some(Front::Foreground),
                     _ => None,
                 };
-                if let (Some(on), Some(front)) = (on, ANDROID_FRONT.get()) {
+                let suppress = matches!(on, Some(Front::Background))
+                    && ANDROID_SYSTEM_UI.load(std::sync::atomic::Ordering::SeqCst) > 0;
+                if suppress {
+                    eprintln!("khor front: system UI still using this app; keep the resident awake");
+                } else if let (Some(on), Some(front)) = (on, ANDROID_FRONT.get()) {
                     let _ = front.send(on);
                 }
             }

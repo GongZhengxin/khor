@@ -405,6 +405,9 @@ export function checkMobileSources(gui) {
     if (!rustLib.includes("async fn notify_finished")) {
       fail("notify_finished is sync again — Android's first notification permission prompt freezes the WebView");
     }
+    if (!rustLib.includes("ANDROID_SYSTEM_UI") || !rustLib.includes("AndroidSystemUiGuard::enter()")) {
+      fail("Android's own SAF/permission round trips suspend the resident again — opening a picker drops every remote connection");
+    }
     const fslock = join(repo, "crates", "fslock", "src", "lib.rs");
     if (!existsSync(fslock) || !readFileSync(fslock, "utf8").includes("fn flock(")) {
       fail("crates/fslock/src/lib.rs is missing its Android flock bridge — std file locks are unsupported on Android");
