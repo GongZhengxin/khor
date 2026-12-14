@@ -360,6 +360,9 @@ export function checkMobileSources(gui) {
       for (const name of ["open", "openUrl", "saveAs", "pickFile", "pickFolders", "vibrate", "setSystemBars"]) {
         if (!source.includes(`fun ${name}(invoke: Invoke)`)) fail(`KhorFilesPlugin.kt has no ${name} command — the Android native adapter is incomplete`);
       }
+      for (const needle of ["registerDefaultNetworkCallback", "nativeNetworkChanged", "@Keep"]) {
+        if (!source.includes(needle)) fail(`KhorFilesPlugin.kt has no ${needle} — a Wi-Fi/cellular switch never wakes the resident`);
+      }
       const pluginGradle = readFileSync(join(gui, "native-files", "android", "build.gradle.kts"), "utf8");
       if (!pluginGradle.includes('documentfile:documentfile')) fail("native-files/android/build.gradle.kts lost the DocumentFile dependency for SAF folder copies");
     }
@@ -395,6 +398,19 @@ export function checkMobileSources(gui) {
     }
     if (!rustLib.includes("async fn open_link(app: tauri::AppHandle")) {
       fail("Android open_link is not async — its plugin round-trip would block the main thread and swallow errors");
+    }
+    if (!rustLib.includes("Java_cloud_khor_files_KhorFilesPlugin_nativeNetworkChanged")) {
+      fail("src-tauri/src/lib.rs has no Android network JNI entry — ConnectivityManager changes reach no listener");
+    }
+    if (!rustLib.includes("async fn notify_finished")) {
+      fail("notify_finished is sync again — Android's first notification permission prompt freezes the WebView");
+    }
+    const fslock = join(repo, "crates", "fslock", "src", "lib.rs");
+    if (!existsSync(fslock) || !readFileSync(fslock, "utf8").includes("fn flock(")) {
+      fail("crates/fslock/src/lib.rs is missing its Android flock bridge — std file locks are unsupported on Android");
+    }
+    if (!readFileSync(join(repo, "crates", "net", "src", "atomic.rs"), "utf8").includes("RENAME_NOREPLACE")) {
+      fail("crates/net/src/atomic.rs lost the Android no-hardlink publish — fresh installs fail on identity.key");
     }
     const res = join(main, "res");
     for (const rel of [

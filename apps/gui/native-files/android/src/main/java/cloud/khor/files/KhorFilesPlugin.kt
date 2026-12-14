@@ -6,14 +6,22 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.OpenableColumns
+import android.util.Log
 import android.webkit.MimeTypeMap
+import android.webkit.WebView
 import androidx.activity.result.ActivityResult
+import androidx.annotation.Keep
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.documentfile.provider.DocumentFile
@@ -57,6 +65,79 @@ class KhorFilesPlugin(private val activity: Activity) : Plugin(activity) {
     private var saving = false
 
     private var saveSource: File? = null
+
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var lastNetworkState: Int? = null
+    private val networkHandler = Handler(Looper.getMainLooper())
+    private val networkCheck = Runnable {
+        val manager = activity.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val capabilities = manager?.activeNetwork?.let { manager.getNetworkCapabilities(it) }
+        var transports = 0
+        if (capabilities != null) {
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) transports = transports or 1
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) transports = transports or 2
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) transports = transports or 4
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) transports = transports or 8
+            if (transports == 0) transports = 16
+        }
+        val usable = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+            transports != 0
+        val state = if (usable) transports else 0
+        val was = lastNetworkState
+        lastNetworkState = state
+        if (was == null || was == state) return@Runnable
+        Log.i("KhorNetwork", "default network changed: $was -> $state")
+        nativeNetworkChanged(usable)
+    }
+
+    override fun load(webView: WebView) {
+        super.load(webView)
+        val manager = activity.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return
+        if (networkCallback != null) return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                scheduleNetworkCheck()
+            }
+
+            override fun onLost(network: Network) {
+                scheduleNetworkCheck()
+            }
+
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                scheduleNetworkCheck()
+            }
+        }
+        try {
+            manager.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+            scheduleNetworkCheck()
+        } catch (error: Throwable) {
+            Log.w("KhorNetwork", "cannot watch the default network", error)
+        }
+    }
+
+    private fun scheduleNetworkCheck() {
+        networkHandler.removeCallbacks(networkCheck)
+        networkHandler.postDelayed(networkCheck, 300)
+    }
+
+    override fun onDestroy() {
+        networkHandler.removeCallbacks(networkCheck)
+        networkCallback?.let { callback ->
+            try {
+                (activity.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)
+                    ?.unregisterNetworkCallback(callback)
+            } catch (_: Throwable) {
+            }
+        }
+        networkCallback = null
+        super.onDestroy()
+    }
+
+    /** The native half lives in src-tauri/src/lib.rs and wakes the resident. */
+    @Keep
+    private external fun nativeNetworkChanged(usable: Boolean)
 
     @Command
     fun open(invoke: Invoke) {

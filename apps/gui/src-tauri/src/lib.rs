@@ -5582,6 +5582,22 @@ mod push_grace {
 static ANDROID_FRONT: std::sync::OnceLock<std::sync::mpsc::Sender<Front>> =
     std::sync::OnceLock::new();
 
+/// Kotlin's default-network callback calls this through JNI. The resident
+/// hears the path changed without depending on the (possibly paused) page;
+/// the same wake the iPhone's `nw_path_monitor` sends.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_cloud_khor_files_KhorFilesPlugin_nativeNetworkChanged(
+    _env: *mut std::ffi::c_void,
+    _this: *mut std::ffi::c_void,
+    usable: u8,
+) {
+    let usable = usable != 0;
+    eprintln!("khor android network: usable={usable}");
+    khor_node::link::mobile_network_changed(&Node::root_from_env(), usable);
+    khor_gui_core::rejoin::kick();
+}
+
 /// **UIKit's own word on where the app is**, from the default
 /// notification centre: did enter background, will enter foreground, did
 /// become active. Observed here rather than through tauri's window
