@@ -38,6 +38,18 @@ import java.io.IOException
 import java.util.UUID
 import kotlin.concurrent.thread
 
+// Keep the provider copy bounded by the same limits the Rust snapshot uses
+// (crates/node/src/tree.rs and drops.rs). Without this, a huge SAF tree is
+// first copied in full into cache and only then refused by the resident.
+private const val MAX_TREE_ENTRIES = 20_000
+private const val MAX_TREE_BYTES = 200L * 1024 * 1024
+private const val MAX_TREE_DEPTH = 64
+
+private class TreeBudget {
+    var entries = 0
+    var bytes = 0L
+}
+
 @InvokeArg
 class OpenArgs { lateinit var path: String }
 
@@ -334,7 +346,7 @@ class KhorFilesPlugin(private val activity: Activity) : Plugin(activity) {
                 if (!root.mkdirs()) {
                     throw IOException("Cannot stage the selected folder")
                 }
-                copyTree(tree, root, 0)
+                copyTree(tree, root, 0, TreeBudget())
                 readyPath = root.absolutePath
                 readyBatch = batchDir.absolutePath
             } catch (e: Exception) {
@@ -549,9 +561,13 @@ class KhorFilesPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    private fun copyTree(source: DocumentFile, target: File, depth: Int) {
-        if (depth > 128) {
+    private fun copyTree(source: DocumentFile, target: File, depth: Int, budget: TreeBudget) {
+        if (depth > MAX_TREE_DEPTH) {
             throw IOException("Folder is nested too deeply")
+        }
+        budget.entries += 1
+        if (budget.entries > MAX_TREE_ENTRIES) {
+            throw IOException("Folder has too many items (limit $MAX_TREE_ENTRIES)")
         }
         when {
             source.isDirectory -> {
@@ -560,14 +576,25 @@ class KhorFilesPlugin(private val activity: Activity) : Plugin(activity) {
                 }
                 for (child in source.listFiles()) {
                     val name = safeName(child.name, "item")
-                    copyTree(child, uniqueChild(target, name), depth + 1)
+                    copyTree(child, uniqueChild(target, name), depth + 1, budget)
                 }
             }
             source.isFile -> {
                 val input = activity.contentResolver.openInputStream(source.uri)
                     ?: throw IOException("Cannot read ${source.name ?: "a file"}")
                 input.use { stream ->
-                    target.outputStream().use { output -> stream.copyTo(output) }
+                    target.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = stream.read(buffer)
+                            if (read <= 0) break
+                            budget.bytes += read
+                            if (budget.bytes > MAX_TREE_BYTES) {
+                                throw IOException("Folder is larger than 200 MB")
+                            }
+                            output.write(buffer, 0, read)
+                        }
+                    }
                 }
             }
             else -> {

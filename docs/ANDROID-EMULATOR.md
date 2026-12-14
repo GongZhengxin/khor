@@ -8,8 +8,9 @@
 
 - 主机：Windows 10.0.26100 x86_64；Android Emulator `37.3.10`；
   WHPX 加速（`emulator -accel-check`：`WHPX(10.0.26100) is installed and usable`）。
-- 镜像：`system-images;android-36;google_apis;x86_64`（`x86_64-36_r07`，
-  Android 16 / API 36）。
+- 镜像 1：`system-images;android-36;google_apis;x86_64`（`x86_64-36_r07`，
+  Android 16 / API 36）；镜像 2：`system-images;android-37.0;google_apis_ps16k;x86_64`
+  （`x86_64-ps16k-37.0_r08`，Android 17 / API 37，16 KB 页大小）。
 - AVD：`khor-api36`，设备模板 Pixel 7（1080×2400，420 dpi），
   数据分区 6 GB；启动命令：
 
@@ -20,6 +21,15 @@
 
 - 模拟器首次启动用 `-no-snapshot`；确认 `adb devices` 出现
   `emulator-5554` 且 `getprop sys.boot_completed` 为 `1`。
+- 第二个 AVD `khor-api37-16k`（同样 Pixel 7，6 GB 数据分区，4 GB RAM）用于
+  API 37 + 16 KB 页大小验收，启动时换 `-port 5556`。本机用旧
+  `avdmanager` 创建后 `.ini` 写出了 `target=android-0`，这会让 gfxstream
+  广播 `ReadColorBufferDma` 而 API 37 的 `mapper.ranchu` 断言崩溃
+  （`SurfaceFlinger ... RegionSampling ... hasReadColorBufferDma`，表现为
+  system_server 反复重启、`pm` 不可用）。把
+  `F:\khor-avd\khor-api37-16k.ini` 改为 `target=android-37.0` 后启动稳定；
+  这是模拟器/系统镜像的版本错配，不是 app 崩溃。遇到同样症状先检查
+  `target=`，不要把它算作应用失败。
 - 本机 `sdkmanager` 直连下载系统镜像过慢，最终把同一官方
   `x86_64-36_r07` 镜像分片下载、解压到 SDK 目录；`emulator` 由
   `sdkmanager` 安装。标准环境直接执行：
@@ -82,6 +92,23 @@ localabstract:webview_devtools_remote_<pid>` 后访问
 | 内容标签文件锁 | 直接调用 `tabs_open`（kind=content）和 `tabs_list` 成功；说明 Android 上 `tabs.rs` 的 `lock`/`unlock` 已走 `flock`，不再报 `try_lock() not supported`。 |
 | 返回表层判定 | DOM 注入被动通知（`role=dialog data-notice-island`）、`data-state=closed` 对话框、忙的附件面板后 `__khorAndroidBack()` 均返回 `false`；注入图片标注层返回 `true`。 |
 | 文件投递 | 宿主机 `khor drop --on <手机名> <file>` 把文件放到手机 `files/khor-drop/`，文件大小一致。 |
+
+## API 37 / 16 KB 页大小
+
+在 `khor-api37-16k`（API 37、`getconf PAGE_SIZE=16384`）上单独验收：
+
+| 项目 | 结果 |
+|---|---|
+| 系统属性 | `ro.build.version.sdk=37`、`getconf PAGE_SIZE=16384`，机型 `sdk_gphone16k_x86_64`。 |
+| 安装/启动 | x86_64 调试 APK 安装成功，冷启动到 Sessions 页面；`KhorApplication` 正常设置环境，`files/.khor` 创建了 `identity.key`、`owner`、`endpoint.json` 等。 |
+| 文件锁 | `tabs_open`（kind=content）在 API 37 上成功，未出现 `try_lock() not supported`。 |
+| 网络回调 | 飞行模式开关触发 `KhorNetwork default network changed: 2 -> 0 network 100 -> 0` / `0 -> 2 network 0 -> 101`，JNI 打印 `usable=false/true`。 |
+| SAF/生命周期 | `term_pick_folders` 打开系统选择器期间只出现 `system UI still using this app; keep the resident awake`；取消后 Promise 返回 `[]`。 |
+| 16 KB 对齐 | 两个调试 APK 的 `zipalign -c -P 16 -v 4` 均 `Verification successful`；两个 ABI 的 `libkhor_gui.so` 的 `LOAD` 段 `p_align` 均为 `0x4000`。 |
+
+API 37 首次打开时系统 Launcher 可能因模拟器刚启动而 ANR，关掉 Launcher
+ANR 后 Khor 正常；这不是 Khor 的 ANR。模拟器 `-gpu auto` 配合修正后的
+`target=` 可稳定启动 16 KB 镜像。
 
 ## 模拟器暴露并修掉的 Android 差异
 

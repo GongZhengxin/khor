@@ -21,9 +21,12 @@ Android 不需要另起一套手机端：页面仍是 `apps/gui` 的窄档，
   `rustup target add aarch64-linux-android x86_64-linux-android`。
 - JDK 17（AGP 9.3 的最低要求；在 `JAVA_HOME` 或 `PATH` 里）。
 - Android SDK：`platform-tools`、`platforms;android-37.0`（app 的
-  `compileSdk = 37`）、`platforms;android-36`（Tauri 及插件库的
+   `compileSdk = 37`）、`platforms;android-36`（Tauri 及插件库的
   `compileSdk = 36`）、`build-tools;37.0.0`、`ndk;29.0.14206865`；
   模拟器还需要 `emulator` 与 `system-images;android-36;google_apis;x86_64`。
+  16 KB 页大小/API 37 验收入口是
+  `system-images;android-37.0;google_apis_ps16k;x86_64`（见
+  [ANDROID-EMULATOR.md](ANDROID-EMULATOR.md)）。
   `ANDROID_HOME` 指向 SDK，`NDK_HOME` 指向 NDK 目录（或让
   `ANDROID_HOME/ndk` 里有唯一候选）。
 - Node 22.19+。Windows 上用 npm 11+ 安装 `apps/gui`：npm 10 无法创建锁文件里
@@ -46,17 +49,43 @@ npm ci
 npm run mobile:static        # 源码契约；同时检查 Android（无需 SDK）
 npm run android:build        # 调试 APK，aarch64；会先跑 beforeBuildCommand
 npm run android:build:x64    # 调试 APK，x86_64（模拟器）
+npm run android:build:release     # release APK，aarch64
+npm run android:build:release:x64 # release APK，x86_64
 ```
 
-两个 `android:build*` 脚本分别等于：
+前两个调试 `android:build*` 脚本分别等于：
 
 ```sh
 npm run tauri -- android build --debug --apk --target aarch64
 npm run tauri -- android build --debug --apk --target x86_64
 ```
 
+release 脚本去掉 `--debug`。release 走 AGP 9.3 的
+`optimization { enable = true }`（R8 代码/资源优化 + 默认优化规则）；
+`app/proguard-rules.pro` 显式保留 Tauri 按 Java 类名加载、由 JNI 回调的
+`cloud.khor.files.KhorFilesPlugin` 及其 native 方法。
+
+release 签名由 `app/build.gradle.kts` 读取环境变量，或读取被
+`.gitignore` 挡住的 `gen/android/keystore.properties`，键为 `storeFile`、
+`keyAlias`、`storePassword`、`keyPassword`（Tauri 常用的 `password` 同时作为
+两个密码的后备键）：
+
+```sh
+export KHOR_ANDROID_KEYSTORE="$HOME/keys/khor-release.jks"
+export KHOR_ANDROID_KEY_ALIAS="khor"
+export KHOR_ANDROID_KEYSTORE_PASSWORD="..."
+export KHOR_ANDROID_KEY_PASSWORD="..."
+```
+
+没有配置 keystore 时 `assembleRelease` 仍会产出未签名 APK。仓库不提交任何
+keystore 或密码。
+
 产物在 `src-tauri/gen/android/app/build/outputs/apk/` 下。调试包由 Android
-调试密钥签名，可直接 `adb install -r`；正式签名和 AAB 尚未接入。
+调试密钥签名，可直接 `adb install -r`；AAB、Play 分发和 CI release 签名尚未
+接入。`.github/workflows/android.yml` 在 ubuntu-24.04 上对 arm64 与 x86_64
+两个 ABI 构建 debug APK，跑 `mobile:static`、`apksigner verify`、
+`aapt2 dump badging` 和 16 KB `zipalign -c -P 16` 后上传产物；该 workflow
+是在本机加入的，尚未在 GitHub 托管 runner 上实际运行。
 模拟器的 AVD 创建、启动和验收命令见 [ANDROID-EMULATOR.md](ANDROID-EMULATOR.md)。
 
 `gen/android` 是 `tauri android init` 生成的工程，**整个进仓库**（见

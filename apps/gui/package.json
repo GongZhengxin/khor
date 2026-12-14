@@ -59,6 +59,8 @@
     "android:dev": "tauri android dev",
     "android:build": "tauri android build --debug --apk --target aarch64",
     "android:build:x64": "tauri android build --debug --apk --target x86_64",
+    "android:build:release": "tauri android build --apk --target aarch64",
+    "android:build:release:x64": "tauri android build --apk --target x86_64",
     "android:icons": "python3 ../../scripts/android_icon.py",
     "tauri": "tauri",
     "console": "node scripts/check-console.mjs",

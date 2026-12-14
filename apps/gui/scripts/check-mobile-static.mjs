@@ -363,8 +363,19 @@ export function checkMobileSources(gui) {
       for (const needle of ["registerDefaultNetworkCallback", "nativeNetworkChanged", "@Keep"]) {
         if (!source.includes(needle)) fail(`KhorFilesPlugin.kt has no ${needle} — a Wi-Fi/cellular switch never wakes the resident`);
       }
+      for (const needle of ["MAX_TREE_ENTRIES", "MAX_TREE_BYTES", "MAX_TREE_DEPTH", "TreeBudget"]) {
+        if (!source.includes(needle)) fail(`KhorFilesPlugin.kt lost ${needle} — SAF folders are copied into cache without the Rust 200 MB/20,000-entry/64-depth budget`);
+      }
       const pluginGradle = readFileSync(join(gui, "native-files", "android", "build.gradle.kts"), "utf8");
       if (!pluginGradle.includes('documentfile:documentfile')) fail("native-files/android/build.gradle.kts lost the DocumentFile dependency for SAF folder copies");
+    }
+    const proguard = readFileSync(join(android, "app", "proguard-rules.pro"), "utf8");
+    if (!proguard.includes("-keep class cloud.khor.files.KhorFilesPlugin")) {
+      fail("app/proguard-rules.pro does not keep cloud.khor.files.KhorFilesPlugin — R8 release renames the class Tauri loads by name and breaks the native adapter");
+    }
+    const appGradle = readFileSync(join(android, "app", "build.gradle.kts"), "utf8");
+    for (const needle of ["signingConfigs", "KHOR_ANDROID_KEYSTORE", "keystore.properties"]) {
+      if (!appGradle.includes(needle)) fail(`app/build.gradle.kts lost ${needle} — release APKs cannot be signed from CI/secrets`);
     }
     const api = readFileSync(join(gui, "src", "api.ts"), "utf8");
     const nativeFolders = /export const nativeFolders\s*=\s*[\s\S]*?;/.exec(api)?.[0] ?? "";
@@ -420,6 +431,14 @@ export function checkMobileSources(gui) {
     }
     if (!readFileSync(join(repo, "crates", "net", "src", "atomic.rs"), "utf8").includes("RENAME_NOREPLACE")) {
       fail("crates/net/src/atomic.rs lost the Android no-hardlink publish — fresh installs fail on identity.key");
+    }
+    const remoteCancel = readFileSync(join(repo, "crates", "node", "src", "remote_cancel.rs"), "utf8");
+    if (!remoteCancel.includes('cfg(target_os = "android")')) {
+      fail("remote_cancel.rs has no Android guard — it retries an app_process64 _mcp_worker spawn every second and crashes in a loop");
+    }
+    const mcpWorker = readFileSync(join(repo, "crates", "node", "src", "mcp_worker.rs"), "utf8");
+    if (!mcpWorker.includes('cfg(target_os = "android")')) {
+      fail("mcp_worker.rs has no Android guard — current_exe() is app_process64, so spawning a worker aborts with ANDROID_DATA unset");
     }
     const res = join(main, "res");
     for (const rel of [
