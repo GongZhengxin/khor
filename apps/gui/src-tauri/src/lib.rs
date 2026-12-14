@@ -1316,13 +1316,13 @@ async fn file_handoff_save(
     .map_err(|error| error.to_string())?;
     #[cfg(target_os = "android")]
     {
-        let _system_ui = AndroidSystemUiGuard::enter();
         let source = khor_gui_core::file_handoff::ready_path(&Node::root_from_env(), &id)?;
         let name = source
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or("export")
             .to_owned();
+        let _system_ui = AndroidSystemUiGuard::enter();
         return tauri_plugin_khor_files::save_as(&app, &source, &name).await;
     }
     #[cfg(not(any(desktop, target_os = "android")))]
@@ -4299,17 +4299,19 @@ async fn term_pick_folders(
     #[cfg(target_os = "android")]
     {
         let _ = window;
-        let _system_ui = AndroidSystemUiGuard::enter();
-        let picked = tauri_plugin_khor_files::pick_folders(&app)
-            .await
-            .map_err(|error| {
-                eprintln!("khor android folder picker: {error}");
-                if error.contains("already open") {
-                    khor_catalog::msg::folder_picker_busy().to_owned()
-                } else {
-                    khor_catalog::msg::folder_picker_unavailable().to_owned()
-                }
-            })?;
+        let picked = {
+            let _system_ui = AndroidSystemUiGuard::enter();
+            tauri_plugin_khor_files::pick_folders(&app)
+                .await
+                .map_err(|error| {
+                    eprintln!("khor android folder picker: {error}");
+                    if error.contains("already open") {
+                        khor_catalog::msg::folder_picker_busy().to_owned()
+                    } else {
+                        khor_catalog::msg::folder_picker_unavailable().to_owned()
+                    }
+                })?
+        };
         let root = Node::root_from_env();
         let mut staged = Vec::new();
         let mut failure: Option<String> = None;
@@ -5595,6 +5597,13 @@ static ANDROID_FRONT: std::sync::OnceLock<std::sync::mpsc::Sender<Front>> =
 #[cfg(target_os = "android")]
 static ANDROID_SYSTEM_UI: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// Whether a `Suspended` was actually handed to the front worker. A
+/// suppressed system-UI pause must not be paired with a later `Resumed`,
+/// or returning from a picker runs an unnecessary resume/sync round.
+#[cfg(target_os = "android")]
+static ANDROID_FRONT_BACKGROUNDED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(target_os = "android")]
 struct AndroidSystemUiGuard;
 
@@ -6281,8 +6290,23 @@ pub fn run() {
                     && ANDROID_SYSTEM_UI.load(std::sync::atomic::Ordering::SeqCst) > 0;
                 if suppress {
                     eprintln!("khor front: system UI still using this app; keep the resident awake");
-                } else if let (Some(on), Some(front)) = (on, ANDROID_FRONT.get()) {
-                    let _ = front.send(on);
+                } else if let Some(on) = on {
+                    // Only pair a Resumed with a Background that was really
+                    // forwarded; a suppressed picker pause leaves the worker
+                    // in the foreground already.
+                    let send = match on {
+                        Front::Foreground => ANDROID_FRONT_BACKGROUNDED
+                            .swap(false, std::sync::atomic::Ordering::SeqCst),
+                        Front::Background => {
+                            ANDROID_FRONT_BACKGROUNDED
+                                .store(true, std::sync::atomic::Ordering::SeqCst);
+                            true
+                        }
+                        Front::Active => true,
+                    };
+                    if send && let Some(front) = ANDROID_FRONT.get() {
+                        let _ = front.send(on);
+                    }
                 }
             }
         })

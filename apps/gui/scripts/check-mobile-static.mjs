@@ -389,8 +389,10 @@ export function checkMobileSources(gui) {
     if (!app.includes("[data-attachment-picker]")) {
       fail("App.tsx back handling does not treat the terminal attachment panel as a closable surface");
     }
-    if (!app.includes("getClientRects().length > 0")) {
-      fail("App.tsx back handling treats hidden closed dialogs as open surfaces — back at the root never backgrounds the app");
+    for (const needle of ["closableSurface", "data-notice-island", "data-attachment-busy", "[data-image-annotation]", "getClientRects().length"]) {
+      if (!app.includes(needle)) {
+        fail(`App.tsx back handling lost ${needle} — hidden/passive surfaces swallow Android back or the annotation editor is skipped`);
+      }
     }
     const rustLib = readFileSync(join(gui, "src-tauri", "src", "lib.rs"), "utf8");
     if (!rustLib.includes("tauri_plugin_khor_files::save_as") || !rustLib.includes("tauri_plugin_khor_files::pick_file")) {
@@ -409,8 +411,12 @@ export function checkMobileSources(gui) {
       fail("Android's own SAF/permission round trips suspend the resident again — opening a picker drops every remote connection");
     }
     const fslock = join(repo, "crates", "fslock", "src", "lib.rs");
-    if (!existsSync(fslock) || !readFileSync(fslock, "utf8").includes("fn flock(")) {
+    if (!existsSync(fslock) || !readFileSync(fslock, "utf8").includes("fn flock(") || !readFileSync(fslock, "utf8").includes("khor_unlock")) {
       fail("crates/fslock/src/lib.rs is missing its Android flock bridge — std file locks are unsupported on Android");
+    }
+    const tabsLock = readFileSync(join(repo, "crates", "node", "src", "tabs.rs"), "utf8");
+    if (!tabsLock.includes("khor_lock") || !tabsLock.includes("khor_unlock")) {
+      fail("crates/node/src/tabs.rs uses std file locks — Android content tabs fail with 'try_lock() not supported'");
     }
     if (!readFileSync(join(repo, "crates", "net", "src", "atomic.rs"), "utf8").includes("RENAME_NOREPLACE")) {
       fail("crates/net/src/atomic.rs lost the Android no-hardlink publish — fresh installs fail on identity.key");

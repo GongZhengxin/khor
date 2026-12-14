@@ -36,6 +36,8 @@ pub trait FileLockExt {
     fn khor_try_lock(&self) -> Result<(), TryLockError>;
     /// Shared lock without waiting.
     fn khor_try_lock_shared(&self) -> Result<(), TryLockError>;
+    /// Release a lock held on this open file.
+    fn khor_unlock(&self) -> io::Result<()>;
 }
 
 #[cfg(not(target_os = "android"))]
@@ -63,6 +65,10 @@ impl FileLockExt for File {
             Err(std::fs::TryLockError::Error(error)) => Err(TryLockError::Error(error)),
         }
     }
+
+    fn khor_unlock(&self) -> io::Result<()> {
+        self.unlock()
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -74,6 +80,7 @@ mod android {
     const LOCK_SH: i32 = 1;
     const LOCK_EX: i32 = 2;
     const LOCK_NB: i32 = 4;
+    const LOCK_UN: i32 = 8;
 
     unsafe extern "C" {
         fn flock(fd: i32, operation: i32) -> i32;
@@ -105,6 +112,7 @@ mod android {
 
     pub(super) const SHARED: i32 = LOCK_SH;
     pub(super) const EXCLUSIVE: i32 = LOCK_EX;
+    pub(super) const UNLOCK: i32 = LOCK_UN;
 }
 
 #[cfg(target_os = "android")]
@@ -123,5 +131,9 @@ impl FileLockExt for File {
 
     fn khor_try_lock_shared(&self) -> Result<(), TryLockError> {
         android::try_lock(self, android::SHARED)
+    }
+
+    fn khor_unlock(&self) -> io::Result<()> {
+        android::lock(self, android::UNLOCK)
     }
 }

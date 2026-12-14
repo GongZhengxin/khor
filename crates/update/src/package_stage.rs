@@ -47,7 +47,7 @@ impl PackageStage {
             .create_new(true)
             .open(directory.path().join("lease"))
             .map_err(|e| e.to_string())?;
-        lease.lock().map_err(|e| e.to_string())?;
+        lease.khor_lock().map_err(|e| e.to_string())?;
         let owner = Owner {
             schema: 1,
             nonce: directory

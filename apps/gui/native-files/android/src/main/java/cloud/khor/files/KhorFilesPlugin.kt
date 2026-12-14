@@ -68,10 +68,12 @@ class KhorFilesPlugin(private val activity: Activity) : Plugin(activity) {
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastNetworkState: Int? = null
+    private var lastNetworkId: Int? = null
     private val networkHandler = Handler(Looper.getMainLooper())
     private val networkCheck = Runnable {
         val manager = activity.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-        val capabilities = manager?.activeNetwork?.let { manager.getNetworkCapabilities(it) }
+        val active = manager?.activeNetwork
+        val capabilities = active?.let { manager.getNetworkCapabilities(it) }
         var transports = 0
         if (capabilities != null) {
             if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) transports = transports or 1
@@ -83,10 +85,13 @@ class KhorFilesPlugin(private val activity: Activity) : Plugin(activity) {
         val usable = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
             transports != 0
         val state = if (usable) transports else 0
+        val networkId = if (usable) active?.hashCode() ?: 0 else 0
         val was = lastNetworkState
+        val wasId = lastNetworkId
         lastNetworkState = state
-        if (was == null || was == state) return@Runnable
-        Log.i("KhorNetwork", "default network changed: $was -> $state")
+        lastNetworkId = networkId
+        if (was == null || (was == state && wasId == networkId)) return@Runnable
+        Log.i("KhorNetwork", "default network changed: $was -> $state network $wasId -> $networkId")
         nativeNetworkChanged(usable)
     }
 

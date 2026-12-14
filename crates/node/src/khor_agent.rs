@@ -277,7 +277,7 @@ fn configuration_lock(root: &Path) -> Result<File, String> {
         .write(true)
         .open(directory(root).join("config.lock"))
         .map_err(|e| e.to_string())?;
-    file.lock().map_err(|e| e.to_string())?;
+    file.khor_lock().map_err(|e| e.to_string())?;
     Ok(file)
 }
 fn claim(root: &Path) -> Result<File, String> {

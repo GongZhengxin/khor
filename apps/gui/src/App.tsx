@@ -312,6 +312,34 @@ const stemOf = (name: string) => {
   return dot > 0 ? name.slice(0, dot) : name;
 };
 
+/** Surfaces Escape/system back may close, newest/topmost last.
+    Passive notices (`PillNotice`) wear role=dialog but own no Escape, and a
+    busy terminal attachment panel refuses to close; neither may swallow
+    the back key. Closed/inert/aria-hidden leftovers are not open surfaces. */
+const OPEN_SURFACE_SELECTOR = [
+  '[role="dialog"]:not([data-notice-island]):not([data-notice-panel])',
+  '[role="alertdialog"]',
+  '[role="menu"]',
+  '[role="listbox"]',
+  '[data-deck-selector]',
+  '[data-mobile-content-sheet]',
+  '[data-attachment-picker]:not([data-attachment-busy])',
+  '[data-image-annotation]:not([data-task-chrome])',
+].join(", ");
+
+function closableSurface(): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  const surfaces = Array.from(document.querySelectorAll<HTMLElement>(OPEN_SURFACE_SELECTOR))
+    .filter((element) => {
+      if (!element.getClientRects().length) return false;
+      if (element.matches('[data-state="closed"]')) return false;
+      if (element.closest('[inert], [aria-hidden="true"]')) return false;
+      const style = getComputedStyle(element);
+      return style.display !== "none" && style.visibility !== "hidden";
+    });
+  return surfaces[surfaces.length - 1] ?? null;
+}
+
 export default function App() {
   const narrow = useNarrow();
   const windowFocused = useWindowFocus();
@@ -2912,17 +2940,16 @@ export default function App() {
   };
   /** Where a swipe from the left edge goes (F7.3, narrow): the same
       place each screen's ‹ goes, or nowhere on a screen with no back. */
-  const swipeBack: (() => void) | null = !narrow
-    ? null
-    : switchingTabs && openTabs.length > 0
-      ? () => setSwitchingTabs(false)
-      : screen !== "detail"
-        ? null
-        : morePage
-          ? settingsOpen ? ()=>{if(settingsBack.current)settingsBack.current();else leaveMorePage();} : leaveMorePage
-          : landing === "devices" && fileBack
-            ? fileBack.go
-            : () => setScreen("list");
+  const pageBack: (() => void) | null = switchingTabs && openTabs.length > 0
+    ? () => setSwitchingTabs(false)
+    : screen !== "detail"
+      ? null
+      : morePage
+        ? settingsOpen ? ()=>{if(settingsBack.current)settingsBack.current();else leaveMorePage();} : leaveMorePage
+        : landing === "devices" && fileBack
+          ? fileBack.go
+          : () => setScreen("list");
+  const swipeBack: (() => void) | null = narrow ? pageBack : null;
   const [swipeHost, setSwipeHost] = useState<HTMLDivElement | null>(null);
   // Android 10+ owns the edge-back gesture at the system level and reports
   // it through MainActivity; a second left-edge handler would race it.
@@ -2933,26 +2960,22 @@ export default function App() {
   // open sheet or menu closes first (its own Escape runs before this, in
   // the bubble phase, and it is still in the document when this asks).
   const backKey = useRef(swipeBack);
-  backKey.current = settingsOpen ? null : swipeBack;
+  backKey.current = settingsOpen ? null : (narrow ? swipeBack : pageBack);
   // **Android's hardware/gesture back** asks the page before MainActivity
   // backgrounds the task. It goes where a left-edge swipe goes; an open
   // dialog, menu or listbox gets Escape first so back closes the nearest
   // surface instead of leaving the whole page.
   const androidBack = useRef(swipeBack);
-  androidBack.current = swipeBack;
+  androidBack.current = pageBack;
   useEffect(() => {
     const host = window as unknown as { __khorAndroidBack?: () => boolean };
     const back = () => {
-      // Keep-alive portals leave closed <dialog data-state="closed"> nodes in
-      // the DOM with no layout box; only a visible surface may swallow back.
-      const surface = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-deck-selector], [data-mobile-content-sheet], [data-attachment-picker]'))
-        .find((element) => element instanceof HTMLElement && element.getClientRects().length > 0);
+      const surface = closableSurface();
       if (surface) {
         // Dispatch on the surface itself: Radix menus/dialogs observe the
         // document, while the terminal's attachment panel owns an onKeyDown
         // handler that receives the escaping event only from inside it.
-        const target = surface instanceof HTMLElement ? surface : document.body;
-        target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+        surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
         return true;
       }
       const go = androidBack.current;
@@ -2973,9 +2996,7 @@ export default function App() {
       if (!go) return;
       const at = document.activeElement;
       if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || (at instanceof HTMLElement && at.isContentEditable)) return;
-      const surfaceOpen = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-deck-selector], [data-mobile-content-sheet]'))
-        .some((element) => element instanceof HTMLElement && element.getClientRects().length > 0);
-      if (surfaceOpen) return;
+      if (closableSurface()) return;
       e.preventDefault();
       go();
     };

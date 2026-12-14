@@ -341,7 +341,7 @@ impl Store {
         action: impl FnOnce(&mut Ledger) -> Result<T>,
     ) -> Result<T> {
         let gate = private_file(&self.directory.join("store.lock"))?;
-        gate.lock()?;
+        gate.khor_lock()?;
         let mut state = self.load()?;
         let result = action(&mut state)?;
         if write {
