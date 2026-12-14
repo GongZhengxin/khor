@@ -10,7 +10,10 @@
   WHPX 加速（`emulator -accel-check`：`WHPX(10.0.26100) is installed and usable`）。
 - 镜像 1：`system-images;android-36;google_apis;x86_64`（`x86_64-36_r07`，
   Android 16 / API 36）；镜像 2：`system-images;android-37.0;google_apis_ps16k;x86_64`
-  （`x86_64-ps16k-37.0_r08`，Android 17 / API 37，16 KB 页大小）。
+  （`x86_64-ps16k-37.0_r08`，Android 17 / API 37，16 KB 页大小）；
+  另用过 `system-images;android-29;google_apis;x86_64`（Android 10，
+  WebView 74）做旧 WebView 验收，以及 `android-24;google_apis;x86_64`
+  尝试最低 API（启动失败，见下文）。
 - AVD：`khor-api36`，设备模板 Pixel 7（1080×2400，420 dpi），
   数据分区 6 GB；启动命令：
 
@@ -113,6 +116,29 @@ localabstract:webview_devtools_remote_<pid>` 后访问
 API 37 首次打开时系统 Launcher 可能因模拟器刚启动而 ANR，关掉 Launcher
 ANR 后 Khor 正常；这不是 Khor 的 ANR。模拟器 `-gpu auto` 配合修正后的
 `target=` 可稳定启动 16 KB 镜像。
+
+## API 29 / 旧 WebView 与 API 24 尝试
+
+- `khor-api29`（Android 10，`ro.build.version.sdk=29`，`PAGE_SIZE=4096`，
+  `dumpsys webviewupdate` 显示 `com.google.android.webview
+  74.0.3729.185`）：APK 能安装并冷启动，`.khor` store 正常创建。
+  - 默认 Vite 7 目标：`Uncaught SyntaxError: Unexpected token ?`（旧 WebView
+    不支持 `?.`/`??`），页面空白。
+  - 加入 `chrome74` 目标、`largeHeap` 与 `src/lib/polyfills.ts` 后，JS 能跑、
+    Sessions 文本能读到；但 Tailwind 4 的 `@layer`/`oklch`/`color-mix`/`:has`
+    在 WebView 74 不生效，页面布局和内联 SVG 尺寸完全错乱（截图
+    `21-api29-polyfills.png`）。
+  - 最终 `main.tsx` 对缺少这些 CSS 能力的 Android WebView 显示中英文
+    「需要更新 Android System WebView」提示页（截图
+    `22-api29-webview-gate.png`），不再展示不可用界面。API 29 上仍会看到一条
+    16 MB Java 堆的 `OutOfMemoryError` 日志（WebView 资产拦截分配 3.9 MB
+    主 bundle；进程还能显示提示页，`largeHeap=true` 已写入 APK manifest）。
+  - 结论：**stock WebView 74 不能跑 Khor 的真正界面**；真机需要更新
+    Android System WebView（约 111+）或使用带新版 WebView 的设备。
+- API 24（`system-images;android-24;google_apis;x86_64`）创建的
+  `khor-api24` 在本机 Emulator 37.3.10/WHPX 下 `adb devices` 显示 online，
+  但 adb shell 在 6 分钟内始终无响应，没有进入可测试界面；已删除该 AVD 与
+  镜像，不能算作 app 的验证结果。
 
 ## 模拟器暴露并修掉的 Android 差异
 

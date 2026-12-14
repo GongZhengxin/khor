@@ -42,6 +42,17 @@ Android 不需要另起一套手机端：页面仍是 `apps/gui` 的窄档，
   `libkhor_gui.so` 与 `libc++_shared.so` 符号链接进 `jniLibs`，普通用户没有
   这个权限时会在 Rust 库编完后报 `Creation symbolic link is not allowed`。
   Linux/macOS 构建不受这条影响。
+- **Android System WebView**：app 不打包 WebView，使用设备上的系统 WebView。
+  Tauri 在 `beforeBuildCommand` 传入 `TAURI_ENV_PLATFORM=android` 时，Vite 用
+  `chrome74` 目标转译并加载 `src/lib/polyfills.ts`，manifest 申请
+  `largeHeap`。这些只解决旧 WebView 的 JS 语法/标准库/堆问题；Khor 的
+  Tailwind 4 CSS（`@layer`、`oklch`、`color-mix`、`:has`）需要约
+  **Chrome/WebView 111+**。Android 10 `google_apis` 镜像自带 WebView 74，
+  虽然能装上、JS 能跑，但样式完全失效；`src/main.tsx` 对缺少这些 CSS
+  能力的 Android WebView 显示「需要更新 Android System WebView」提示页，
+  而不是渲染一个不可用的界面。真机使用前请更新 Android System WebView
+  （或使用带新版 WebView 的 Android 10+ 设备）；Android 7–9 原厂 WebView
+  通常也需要先更新。
 
 ```sh
 cd apps/gui
@@ -196,11 +207,14 @@ keystore 或密码。
   设备、相机真实扫码（模拟器预览为黑屏）、中文输入法组字、挖孔/刘海与
   横屏、通知点击、通知拒绝后再次请求、切网恢复时长、后台传输等仍需真机过
   一遍。`docs/IOS.md` 真机清单里的键盘/相机/安全区项对 Android 同样适用。
-- **API 24–29/旧内核**：`adjustResize` 与原生 IME 在旧 WebView 组合下可能
-  重复扣减键盘高度；`viewport.ts` 还只用了 top/bottom inset，横屏左右安全区
-  未接入。Android 7 上若内核/文件系统不支持
-  `renameat2(RENAME_NOREPLACE)`，身份密钥创建会失败；模拟器（API 36）无法
-  覆盖这些版本。
+- **API 24–29 / 旧 WebView**：API 29 模拟器（Android 10，系统 WebView 74）
+  能安装并启动，JS 在 `chrome74` 目标 + polyfill 下能跑，但 Tailwind 4 的
+  CSS 完全不生效；现在会显示「需要更新 Android System WebView」提示页。
+  真正可用需要约 WebView 111+（更新的系统 WebView 或 Android 10+ 真机）；
+  API 29 + 新 WebView 的组合未在模拟器验证。API 24 镜像在本机模拟器
+  （WHPX/Emulator 37.3.10）启动后 adb shell 长时间无响应，未能完成测试；
+  旧内核 `renameat2`、IME 双重扣高、横屏左右安全区、`adjustResize` 差异
+  仍未验证。
 - **生命周期**：`AndroidSystemUiGuard` 只覆盖本应用发起的 SAF/另存/通知
   权限往返；去浏览器、Home、锁屏仍会挂起节点，回来时恢复并重新入网。
   相机扫码权限由 barcode-scanner 插件自行请求，未纳入该保护。没有 iOS 的
@@ -262,11 +276,11 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
 - Rust：`x86_64-linux-android` 与 `aarch64-linux-android` 的 `khor-gui`
   库均编译通过；Kotlin/Gradle `assembleUniversalDebug` 两个 ABI 均通过。
 - `x86_64` 调试 APK（模拟器验收包，`.so` 已 strip 调试符号）：
-  284,971,544 bytes；SHA-256
-  `660885F0152E1173B3382CDCD0CFB19DBB1EA42CFCC8B92A7D38463C369DAFE4`。
+  303,110,602 bytes；SHA-256
+  `8B77AEA201A8FB5B252C516029E35CD48320943B56D0EB473464FC163D816006`。
 - `aarch64` 调试 APK（真机安装包，`.so` 已 strip 调试符号）：
-  247,616,020 bytes；SHA-256
-  `4A66973F63527DF997332E9F4C632DCBAE483D6972012C0F4110BEB2FC6BD18B`。
+  265,198,022 bytes；SHA-256
+  `D2DF709055419F63F09557A8C7868B1343F0626C41B865328D28AE1F173548CF`。
 - APK 检查：`aapt2 dump badging` 为 `io.github.colehank.khor`、versionName
   `0.2.0`、versionCode `2000`、minSdk `24`、targetSdk `37`；权限含
   INTERNET / ACCESS_NETWORK_STATE / CAMERA / POST_NOTIFICATIONS / VIBRATE；
@@ -293,16 +307,16 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
   `LOAD` 段 `p_align` 都为 `0x4000`。
 - `x86_64` release 冒烟 APK（AGP 9.3 `optimization.enable=true`，R8 代码/
   资源优化；用 Android Debug keystore 签名，**不是生产 release 密钥**）：
-  186,878,935 bytes；SHA-256
-  `3EAE6CD7572A08755A27CAEDC327AABCD052F3509B591323208B57FF2C2FF337`；
+  202,446,705 bytes；SHA-256
+  `D08C7025134144615FFAB90E6154007D01F2A354804EA204CE1BF4F1977020BD`；
   `apksigner verify` 与 16 KB `zipalign` 通过。R8 mapping 中
   `cloud.khor.files.KhorFilesPlugin` 保持原名；API 37/16 KB 上安装、冷启动、
   `KhorApplication` 环境、`tabs_open`、`notify_finished`（通知栏出现
   `Khor release` / `R8 notification test`）、`term_pick_folders`（取消返回
   `[]`）与飞行模式网络回调（`usable=false/true`）均正常，`_mcp_worker`
   崩溃计数为 0。另用 `bundleUniversalRelease` 构建了 x86_64 AAB 冒烟包
-  （80,356,078 bytes，SHA-256
-  `CBFD6E858FB20976AF1F1CABCB6DF9D18DB81B03F81A1EB87CA8D943D2C4BBD4`，
+  （95,984,116 bytes，SHA-256
+  `D1B33B79D3398E900194FD05C5150B0A6B28CF59AF42DC25149D671216E4C4A3`，
   仅含 x86_64 库，仍用 Debug keystore 签名，`META-INF/ANDROIDD.*` 存在）；
   生产 keystore、arm64 release 和真正的多 ABI/Play AAB 未构建。
 - `file://` 终端链接：在 API 37 的 debug 与 release 包上打开
@@ -310,6 +324,14 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
   时解析为 FileProvider content URI 并弹出系统 ResolverActivity，
   `open_link` 返回成功；`file:///system/etc/hosts` 被明确拒绝为
   `File is outside the app's shared cache`，未出现 FileUriExposedException。
+- **API 29 旧 WebView**：Android 10 `google_apis` 镜像自带 WebView
+  74.0.3729.185。默认 Vite 目标白屏（`Unexpected token ?`）；加
+  `chrome74`/polyfill/`largeHeap` 后 JS 可执行但 Tailwind 4 CSS 完全不生效。
+  最终在 `src/main.tsx` 按 `oklch`/`color-mix`/`:has` 能力检测显示
+  「需要更新 Android System WebView」中英文提示页（截图
+  `22-api29-webview-gate.png`），避免露出坏掉的界面。API 29 + 更新 WebView
+  可用性未验证；API 24 镜像在本机模拟器里启动后 adb shell 长时间无响应，
+  未能完成测试。
 - **未执行**：真实 Android 设备的安装与运行、相机真实扫码、中文组字、
   横屏/刘海、通知点击、后台传输、生产 release 签名/AAB、托管 CI 实际运行。
   arm64 APK 在 x86_64 模拟器的 ARM 翻译层可以起 UI，但 resident 报

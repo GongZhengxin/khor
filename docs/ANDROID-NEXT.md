@@ -27,6 +27,9 @@
   上验证；越界路径明确拒绝。
 - x86_64 AAB 冒烟构建通过（AGP `bundleUniversalRelease`，Debug keystore
   签名，仅 x86_64 库）。
+- Android JS 构建在 `TAURI_ENV_PLATFORM=android` 时降到 `chrome74` 并加载
+  `polyfills.ts`、manifest 申请 `largeHeap`；对缺少 `oklch`/`color-mix`/
+  `:has` 的旧 Android WebView 显示更新提示页（API 29 stock WebView 74 实测）。
 
 ## P0：真机与可分发基线
 
@@ -59,9 +62,12 @@
    未纳入 `AndroidSystemUiGuard`；扫码权限弹窗仍可能误挂起 resident。
    若后台传输成为需求，再评估仅传输期间启动的 dataSync 前台服务与
    `push_grace` 等价宽限。
-5. **旧系统矩阵**：API 24–29 的 `adjustResize`/IME 是否重复扣高、横屏
-   left/right 安全区、`renameat2(RENAME_NOREPLACE)` 在旧内核/F2FS 的
-   可用性；不支持时给身份创建一个安全降级，而不是失败。
+5. **旧系统矩阵 / 旧 WebView**：API 29 stock WebView 74 无法渲染 Khor 的
+   Tailwind 4 CSS，已显示更新提示页；还需验证「API 29 + 更新 WebView 111+」
+   和真实 Android 7–9 设备。API 24 模拟器镜像在本机 WHPX/Emulator 37 下
+   adb shell 无响应，尚未完成。API 24–29 的 `adjustResize`/IME 是否重复扣高、
+   横屏 left/right 安全区、`renameat2(RENAME_NOREPLACE)` 在旧内核/F2FS 的
+   可用性仍未验证。
 6. **通知**：权限引导页（拒绝后的再次请求策略）、通知点击回会话、
    渠道/声音、免打扰下的表现。
 7. **手机本地 Khor Agent MCP worker**：当前 Android 禁用 remote-cancel
