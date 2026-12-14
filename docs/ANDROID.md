@@ -52,7 +52,10 @@ Android 不需要另起一套手机端：页面仍是 `apps/gui` 的窄档，
   能力的 Android WebView 显示「需要更新 Android System WebView」提示页，
   而不是渲染一个不可用的界面。真机使用前请更新 Android System WebView
   （或使用带新版 WebView 的 Android 10+ 设备）；Android 7–9 原厂 WebView
-  通常也需要先更新。
+  通常也需要先更新。另从 API 37 镜像取出 WebView 145 的 APK 检查：
+  `versionName=145.0.7632.218`、`minSdkVersion=32`，不能装到 Android 10；
+  也就是说“更新 WebView”在 Android 10 上未必还有官方新版本，实际可用基线
+  更接近 Android 12+（或设备厂商仍提供的较旧 WebView 111–? 版本）。
 
 ```sh
 cd apps/gui
@@ -241,10 +244,10 @@ keystore 或密码。
   路径。仍没有权限引导页，通知点击回到会话、渠道/声音定制尚未验收。
 - **签名与分发**：`app/build.gradle.kts` 已支持 env/`keystore.properties`
   的 release 签名和 R8 优化。验收时用 Android Debug keystore 签了一个
-  release APK 做 R8 冒烟（不是生产密钥）；仓库没有正式 keystore，也没有
-  面向 Play 的多 ABI AAB、Google Play 或 GitHub Release 接入（另有一个
-  x86_64 AAB 冒烟，仍是 Debug 密钥）。`docs/RELEASE.md` 的「Android
-  安装包尚未接入分发」仍然成立。
+  arm64 release APK、双 ABI universal APK 与 universal AAB 做 R8 冒烟
+  （都不是生产密钥）；仓库没有正式 keystore，没有 Google Play 或
+  GitHub Release 接入。`docs/RELEASE.md` 的「Android 安装包尚未接入分发」
+  仍然成立。
 - **CI**：`.github/workflows/android.yml` 已加入 Android debug APK 的
   arm64/x86_64 构建、static/apksigner/zipalign 检查和上传；本地只验证了
   YAML 可解析，尚未在 GitHub 托管 runner 实际运行。当前构建与模拟器证据
@@ -314,11 +317,18 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
   `KhorApplication` 环境、`tabs_open`、`notify_finished`（通知栏出现
   `Khor release` / `R8 notification test`）、`term_pick_folders`（取消返回
   `[]`）与飞行模式网络回调（`usable=false/true`）均正常，`_mcp_worker`
-  崩溃计数为 0。另用 `bundleUniversalRelease` 构建了 x86_64 AAB 冒烟包
-  （95,984,116 bytes，SHA-256
-  `D1B33B79D3398E900194FD05C5150B0A6B28CF59AF42DC25149D671216E4C4A3`，
-  仅含 x86_64 库，仍用 Debug keystore 签名，`META-INF/ANDROIDD.*` 存在）；
-  生产 keystore、arm64 release 和真正的多 ABI/Play AAB 未构建。
+  崩溃计数为 0。另构建了：
+  - arm64 release 冒烟 APK：`185,751,405` bytes，SHA-256
+    `D4DAF356CD12055167A30BD71B4F716E0F76FD7976CADCFCB18CD99C20F9D0EF`；
+  - 双 ABI universal release APK（arm64-v8a + x86_64）：`370,038,964` bytes，
+    SHA-256 `0031FAFFE31D0F81972A446EBF8B53BDC5C8AA86B396D6AD3CAC2B66FF783F50`；
+  - 双 ABI universal AAB：`168,897,561` bytes，SHA-256
+    `50254BC2FA6C99F1B84287000A096CF8F7A0BBD043878A5B8EBA15F03F5B106E`；
+  - 早前的 x86_64 AAB 冒烟：`95,984,116` bytes，SHA-256
+    `D1B33B79D3398E900194FD05C5150B0A6B28CF59AF42DC25149D671216E4C4A3`。
+  这些 release 产物都含 frontend assets、通过 `apksigner` 与 16 KB
+  `zipalign`，但都用 Android **Debug keystore** 签名；生产 keystore、
+  Play 分发和真实 arm64 运行仍未验证。
 - `file://` 终端链接：在 API 37 的 debug 与 release 包上打开
   `file:///data/user/0/io.github.colehank.khor/files/file-link-test.txt`
   时解析为 FileProvider content URI 并弹出系统 ResolverActivity，
@@ -333,7 +343,8 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
   可用性未验证；API 24 镜像在本机模拟器里启动后 adb shell 长时间无响应，
   未能完成测试。
 - **未执行**：真实 Android 设备的安装与运行、相机真实扫码、中文组字、
-  横屏/刘海、通知点击、后台传输、生产 release 签名/AAB、托管 CI 实际运行。
+  横屏/刘海、通知点击、后台传输、生产 release 签名与 Play AAB、托管 CI
+  实际运行。
   arm64 APK 在 x86_64 模拟器的 ARM 翻译层可以起 UI，但 resident 报
   `serve did not start: Read-only file system`；因此 arm64 包目前只有构建/
   签名验证，原生 arm64 运行仍须真机（不能把翻译层失败当成真机结论）。

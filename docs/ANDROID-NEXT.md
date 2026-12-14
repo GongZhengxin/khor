@@ -25,8 +25,9 @@
   cache 批次被清理。
 - `file://` 终端链接已对 app 私有路径做 FileProvider 映射并在 debug/release
   上验证；越界路径明确拒绝。
-- x86_64 AAB 冒烟构建通过（AGP `bundleUniversalRelease`，Debug keystore
-  签名，仅 x86_64 库）。
+- release 构建链路已打通：arm64 release APK、arm64-v8a + x86_64 universal
+  release APK，以及含两个 ABI 的 universal AAB 均已构建（AGP，
+  Debug keystore 签名）。
 - Android JS 构建在 `TAURI_ENV_PLATFORM=android` 时降到 `chrome74` 并加载
   `polyfills.ts`、manifest 申请 `largeHeap`；对缺少 `oklch`/`color-mix`/
   `:has` 的旧 Android WebView 显示更新提示页（API 29 stock WebView 74 实测）。
@@ -39,8 +40,9 @@
    返回、切网，并记录设备型号/系统版本/WebView 版本/APK 哈希。
 2. **release 签名与升级测试**：签名配置与 R8 keep 已接入；x86_64 release
    冒烟（debug keystore）已在 API 37/16 KB 上启动并验证插件/JNI 回调；
-   x86_64 AAB 冒烟构建通过；还需生成/保管正式 keystore，构建 arm64 release
-   APK 与含 arm64 的 AAB，验证同签名升级保留身份和真机 R8 行为。
+   arm64 release APK、双 ABI universal APK 与 universal AAB 已构建（都还是
+   Debug keystore）；还需生成/保管正式 keystore，验证同签名升级保留身份和
+   真机 R8 行为。
 3. **Android CI**：`.github/workflows/android.yml` 已加入 arm64/x86_64
    debug 构建、static、apksigner/zipalign 检查和上传；还需在 GitHub
    hosted runner 实际跑通，并在 KVM runner 上加模拟器 smoke 与截图/logcat
@@ -64,7 +66,9 @@
    `push_grace` 等价宽限。
 5. **旧系统矩阵 / 旧 WebView**：API 29 stock WebView 74 无法渲染 Khor 的
    Tailwind 4 CSS，已显示更新提示页；还需验证「API 29 + 更新 WebView 111+」
-   和真实 Android 7–9 设备。API 24 模拟器镜像在本机 WHPX/Emulator 37 下
+   和真实 Android 7–9 设备。从 API 37 取出的 WebView 145 的 minSdk 是 32，
+   装不进 Android 10，因此 Android 10 实际只能依赖厂商仍可提供的较旧
+   WebView；真机推荐基线应提高到 Android 12+。API 24 模拟器镜像在本机 WHPX/Emulator 37 下
    adb shell 无响应，尚未完成。API 24–29 的 `adjustResize`/IME 是否重复扣高、
    横屏 left/right 安全区、`renameat2(RENAME_NOREPLACE)` 在旧内核/F2FS 的
    可用性仍未验证。

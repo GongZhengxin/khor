@@ -135,6 +135,10 @@ ANR 后 Khor 正常；这不是 Khor 的 ANR。模拟器 `-gpu auto` 配合修�
     主 bundle；进程还能显示提示页，`largeHeap=true` 已写入 APK manifest）。
   - 结论：**stock WebView 74 不能跑 Khor 的真正界面**；真机需要更新
     Android System WebView（约 111+）或使用带新版 WebView 的设备。
+- 从 API 37 镜像取出 `com.google.android.webview` 145.0.7632.218
+  （`WebViewGoogle.apk`，200,789,512 bytes）检查：`minSdkVersion=32`，
+  不能安装到 API 29；当前主流 WebView 已不再支持 Android 10。实际可用基线
+  更接近 Android 12+ 或厂商仍提供的较旧 WebView 111+ 版本。
 - API 24（`system-images;android-24;google_apis;x86_64`）创建的
   `khor-api24` 在本机 Emulator 37.3.10/WHPX 下 `adb devices` 显示 online，
   但 adb shell 在 6 分钟内始终无响应，没有进入可测试界面；已删除该 AVD 与
