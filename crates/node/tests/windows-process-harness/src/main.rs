@@ -94,16 +94,25 @@ fn fixture() {
         "sleep" => loop {
             std::thread::sleep(std::time::Duration::from_secs(1));
         },
-        "durable" => {
+        mode @ ("durable" | "durable-host") => {
             use std::os::windows::process::CommandExt;
-            use windows_sys::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB;
+            use windows_sys::Win32::System::Threading::{
+                CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS,
+            };
+            // Exercise both the job policy alone and the actual combination
+            // used by mcp_worker::prepare_durable_child.
+            let flags = if mode == "durable-host" {
+                CREATE_BREAKAWAY_FROM_JOB | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+            } else {
+                CREATE_BREAKAWAY_FROM_JOB
+            };
             let mut temporary = std::process::Command::new(std::env::current_exe().unwrap());
             temporary.arg("--fixture").env("KHOR_PROCESS_MODE", "sleep");
             let temporary = temporary.spawn().unwrap();
             let durable = std::process::Command::new(std::env::current_exe().unwrap())
                 .arg("--fixture")
                 .env("KHOR_PROCESS_MODE", "sleep")
-                .creation_flags(CREATE_BREAKAWAY_FROM_JOB)
+                .creation_flags(flags)
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
@@ -141,8 +150,8 @@ mod checks {
         Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT},
         Security::SECURITY_ATTRIBUTES,
         System::Threading::{
-            CreateEventW, OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess,
-            WaitForSingleObject,
+            CreateEventW, GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+            PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
         },
     };
 
@@ -209,7 +218,8 @@ mod checks {
         );
         supervised_deadline();
         println!("PASS supervisor deadline progresses through blocked stdin and repeated Stop");
-        durable_worker_profile();
+        durable_worker_profile("durable");
+        durable_worker_profile("durable-host");
         println!(
             "PASS only the MCP worker profile permits explicit durable breakaway; temporary child is terminated"
         );
@@ -295,15 +305,14 @@ mod checks {
         assert!(store.collect().unwrap().removed.contains(&old));
     }
 
-    fn durable_worker_profile() {
+    fn durable_worker_profile(mode: &str) {
         for profile in [
             supervised::SpawnProfile::Contained,
             supervised::SpawnProfile::McpWorker,
         ] {
             let control = std::sync::Arc::new(supervised::Control::default());
             let (mut session, pipes) =
-                supervised::Session::spawn_with_profile(command("durable"), control, profile)
-                    .unwrap();
+                supervised::Session::spawn_with_profile(command(mode), control, profile).unwrap();
             let mut output = BufReader::new(pipes.stdout);
             let mut line = String::new();
             output.read_line(&mut line).unwrap();
@@ -322,8 +331,13 @@ mod checks {
                 .collect();
             assert_eq!(pids.len(), 2);
             let temporary = process_handle(pids[0]);
-            let handle =
-                unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, 0, pids[1]) };
+            let handle = unsafe {
+                OpenProcess(
+                    PROCESS_SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+                    0,
+                    pids[1],
+                )
+            };
             assert!(!handle.is_null());
             struct Durable(OwnedHandle);
             impl Drop for Durable {
@@ -335,12 +349,18 @@ mod checks {
                 }
             }
             let durable = Durable(unsafe { OwnedHandle::from_raw_handle(handle) });
+            let raw = durable.0.as_raw_handle();
+            let before = unsafe { WaitForSingleObject(raw, 0) };
             session.finish(true).unwrap();
             assert_dead(&temporary);
-            assert_eq!(
-                unsafe { WaitForSingleObject(durable.0.as_raw_handle(), 0) },
-                WAIT_TIMEOUT
-            );
+            let after = unsafe { WaitForSingleObject(raw, 0) };
+            if before != WAIT_TIMEOUT || after != WAIT_TIMEOUT {
+                let mut code = 0;
+                let ok = unsafe { GetExitCodeProcess(raw, &mut code) };
+                panic!(
+                    "{mode} child must remain alive across worker shutdown: before={before} after={after} exit={code:#010x} exit_query_ok={ok}"
+                );
+            }
         }
     }
 
