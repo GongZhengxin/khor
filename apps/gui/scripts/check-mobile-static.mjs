@@ -327,6 +327,7 @@ export function checkMobileSources(gui) {
         ["attachBaseContext(base: Context)", "the environment is installed after Application startup"],
         ['Os.setenv("KHOR_HOME", home, true)', "Rust's store would fall back to the read-only root on Android"],
         ['Os.setenv("HOME", home, true)', "processes spawned by the app would inherit an unwritable home"],
+        ['Os.setenv("TMPDIR", base.cacheDir.absolutePath, true)', "Rust's temp_dir() falls back to the read-only /tmp on Android"],
         ['Os.setenv("KHOR_ANDROID_ID", androidId, true)', "hardware::fingerprint cannot identify the phone across renames"],
         ['Os.setenv("LANG", language, true)', "Rust's refusals would fall back to English on a Chinese phone"],
         ['Os.setenv("KHOR_NAME", device, true)', "the phone would appear as localhost instead of its model name"],

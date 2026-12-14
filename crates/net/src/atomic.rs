@@ -1,5 +1,6 @@
 //! Atomic publication that Android's SELinux policy permits.
 
+#[cfg(target_os = "android")]
 use std::path::Path;
 
 /// Publishes `from` at `to`, refusing to replace an existing name.

@@ -24,6 +24,8 @@ class KhorApplication : Application() {
       val home = base.filesDir.absolutePath
       Os.setenv("HOME", home, true)
       Os.setenv("KHOR_HOME", home, true)
+      // Rust's temp_dir() otherwise points at the read-only /tmp on Android.
+      Os.setenv("TMPDIR", base.cacheDir.absolutePath, true)
       val language = base.resources.configuration.locales[0].toLanguageTag().replace('-', '_')
       if (language.isNotEmpty()) {
         Os.setenv("LANG", language, true)
@@ -40,7 +42,7 @@ class KhorApplication : Application() {
       if (!androidId.isNullOrBlank()) {
         Os.setenv("KHOR_ANDROID_ID", androidId, true)
       }
-      Log.i("KhorApplication", "installed env: home=$home lang=$language model=${Build.MODEL}")
+      Log.i("KhorApplication", "installed env: home=$home tmp=${base.cacheDir.absolutePath} lang=$language model=${Build.MODEL}")
     } catch (error: Throwable) {
       Log.e("KhorApplication", "failed to install process environment", error)
     }
