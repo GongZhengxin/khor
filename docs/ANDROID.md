@@ -191,12 +191,11 @@ keystore 或密码。
 
 ## 还没验到 / 首版限制
 
-- **真机验收尚未完成**。模拟器（API 36、WHPX、Pixel 7 AVD）已验证的项见
-  [ANDROID-EMULATOR.md](ANDROID-EMULATOR.md)；真实 arm64 设备、
-  API 37 行为、相机真实扫码（模拟器预览为黑屏）、中文输入法组字、
-  挖孔/刘海与横屏、通知点击、通知拒绝后再次请求、切网恢复时长、后台传输等
-  仍需真机或 API 37 镜像过一遍。`docs/IOS.md` 真机清单里的
-  键盘/相机/安全区项对 Android 同样适用。
+- **真机验收尚未完成**。模拟器已验证 API 36 x86_64 与 API 37/16 KB
+  x86_64（记录见 [ANDROID-EMULATOR.md](ANDROID-EMULATOR.md)）；真实 arm64
+  设备、相机真实扫码（模拟器预览为黑屏）、中文输入法组字、挖孔/刘海与
+  横屏、通知点击、通知拒绝后再次请求、切网恢复时长、后台传输等仍需真机过
+  一遍。`docs/IOS.md` 真机清单里的键盘/相机/安全区项对 Android 同样适用。
 - **API 24–29/旧内核**：`adjustResize` 与原生 IME 在旧 WebView 组合下可能
   重复扣减键盘高度；`viewport.ts` 还只用了 top/bottom inset，横屏左右安全区
   未接入。Android 7 上若内核/文件系统不支持
@@ -211,10 +210,11 @@ keystore 或密码。
   但切 Wi-Fi/蜂窝、后台期间网络变化后的补报时机、省电策略与真机恢复时长
   未验证。
 - **SAF 目录**：先由 Kotlin 复制整棵树到 cache，再由 Rust
-  `term_drop_stage_native` 复制到 app 暂存；没有进度/取消 UI，复制阶段没有
-  字节/条目上限，最终暂存仍受树传输的 200 MB/20,000 条目/深度 64 限制。
-  大目录会失败或很慢。选中后 `tree::rename_new` 的 Android 分支保证最终
-  落盘不覆盖已有名字。
+  `term_drop_stage_native` 复制到 app 暂存；Kotlin 复制已按 Rust 同一预算
+  （200 MB、20,000 条目、深度 64）边读边计数，超限立即失败并清掉 cache
+  批次。仍没有复制进度/取消 UI、低磁盘提示；大目录在触及上限前已经复制
+  的部分不可恢复。选中后 `tree::rename_new` 的 Android 分支保证最终落盘
+  不覆盖已有名字。
 - **保存/分享**：`file_handoff_save` 用 `ACTION_CREATE_DOCUMENT` 让用户选
   保存位置；「用其他应用打开」仍是 FileProvider + `ACTION_VIEW`。
   没有 Android 的系统分享面板路径，也没有 MIME 未知扩展名的应用推荐；
@@ -223,16 +223,26 @@ keystore 或密码。
 - **通知**：`notify_finished` 异步并经 `off_main` 调用
   `tauri-plugin-notification 2.8.1`；模拟器验证了首次允许、拒绝与已授权
   路径。仍没有权限引导页，通知点击回到会话、渠道/声音定制尚未验收。
-- **签名与分发**：当前只构建调试 APK；没有正式的 keystore、release 签名、
+- **签名与分发**：`app/build.gradle.kts` 已支持 env/`keystore.properties`
+  的 release 签名和 R8 优化。验收时用 Android Debug keystore 签了一个
+  release APK 做 R8 冒烟（不是生产密钥）；仓库没有正式 keystore，也没有
   AAB、Google Play 或 GitHub Release 接入。`docs/RELEASE.md` 的「Android
   安装包尚未接入分发」仍然成立。
-- **CI**：`npm run mobile:static` 已包含 Android 契约；还没有 Android APK
-  的托管 CI job。当前构建与模拟器证据来自本机 Windows 工具链。
+- **CI**：`.github/workflows/android.yml` 已加入 Android debug APK 的
+  arm64/x86_64 构建、static/apksigner/zipalign 检查和上传；本地只验证了
+  YAML 可解析，尚未在 GitHub 托管 runner 实际运行。当前构建与模拟器证据
+  来自本机 Windows 工具链。
 - **安全公告**：Tauri 核心已升到 `2.12.7`，覆盖 `GHSA-w28w-mhc8-qvjv`
   的修复版本；`tauri-plugin-notification` 与 NPM API 已对齐到 2.12 线。
+- **Android 上的 Khor Agent MCP worker**：`current_exe()` 在 Android app 里
+  是 `/system/bin/app_process64`，不能重入为 Rust worker。本版在 Android 上
+  禁用 remote-cancel discovery，并让 `mcp_worker::Worker::spawn` 返回明确
+  不支持；手机仍不托管会话/本地 agent 执行。若要让手机本地运行 Khor
+  Agent 的 MCP 工具，需要进程内 worker 或单独的 native helper（见
+  [ANDROID-NEXT.md](ANDROID-NEXT.md)）。
 - **完整迁移缺口**：Android 没有内嵌网页/借网与页面子 WebView；没有系统
-  分享面板；SAF 大目录的进度/预算/取消未做；没有正式签名/AAB/Android CI；
-  这些不属于本次模拟器首版验收范围，但属于完整迁移的后续工作。
+  分享面板；SAF 复制仍无进度/取消 UI；没有生产 release keystore/AAB 与已
+  运行的托管 CI；这些属于完整迁移的后续工作。
 
 ## 验证记录
 
@@ -241,7 +251,7 @@ JDK 17.0.6、`cargo-tauri` 2.12.4、Tauri crate 2.12.7、
 `tauri-plugin-notification` 2.8.1、`@tauri-apps/api` 2.12.5、Gradle 9.6.1、
 AGP 9.3.1、Android SDK `android-37.0`/`android-36`、Build-Tools 37.0.0、
 NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
-`google_apis;x86_64` + WHPX。
+`google_apis;x86_64` + API 37 `google_apis_ps16k;x86_64`（16 KB 页）+ WHPX。
 
 - `npm run mobile:static`：通过（含 Android 源码契约）。
 - `npm run build`（`tsc --noEmit` + `vite build`）：通过；x86_64 与 aarch64
@@ -249,11 +259,11 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
 - Rust：`x86_64-linux-android` 与 `aarch64-linux-android` 的 `khor-gui`
   库均编译通过；Kotlin/Gradle `assembleUniversalDebug` 两个 ABI 均通过。
 - `x86_64` 调试 APK（模拟器验收包，`.so` 已 strip 调试符号）：
-  587,125,135 bytes；SHA-256
-  `E8015CE5CEE32DAB012AF3DD87104AC3886EA927F5FE0D746C408942B82FD90F`。
+  284,971,544 bytes；SHA-256
+  `B8F15F5F3E9F8D879AA42DAD5E6255B878CBBB27B2AFC0E0E413E5CF95443669`。
 - `aarch64` 调试 APK（真机安装包，`.so` 已 strip 调试符号）：
-  247,665,172 bytes；SHA-256
-  `FB9B0C807E684D22BB65E7E3B09B02DD75648AB9D31FFA13E216EA4712D4BF54`。
+  247,616,020 bytes；SHA-256
+  `6A7FF54A4DE0380C112FD6C358048B57F9F92B712F642D2F9778BBAE89DD1603`。
 - APK 检查：`aapt2 dump badging` 为 `io.github.colehank.khor`、versionName
   `0.2.0`、versionCode `2000`、minSdk `24`、targetSdk `37`；权限含
   INTERNET / ACCESS_NETWORK_STATE / CAMERA / POST_NOTIFICATIONS / VIBRATE；
@@ -272,8 +282,24 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
   飞行模式网络 `usable` 翻转。日志证据保存在
   `F:\#Gong\#AI4S\khor\artifacts\android\emulator\final-lifecycle-network.log`
   与同目录截图/UI XML。
-- **未执行**：真实 Android 设备的安装与运行、相机真实扫码、API 37 行为、
-  中文组字、横屏/刘海、通知点击、后台传输、release 签名/AAB/CI。
+- API 37 / 16 KB 页大小（`khor-api37-16k`，`getconf PAGE_SIZE=16384`）：
+  最终 x86_64 调试 APK 安装、冷启动、`.khor` store、`tabs_open`、飞行模式
+  网络回调和 SAF/guard 均通过；`_mcp_worker` 崩溃循环在修复后计数为 0；
+  选择 70 层嵌套目录时 Kotlin 预算拒绝并清理 cache。
+  两个 ABI 的调试 APK 均通过 `zipalign -c -P 16 -v 4`，`libkhor_gui.so` 的
+  `LOAD` 段 `p_align` 都为 `0x4000`。
+- `x86_64` release 冒烟 APK（AGP 9.3 `optimization.enable=true`，R8 代码/
+  资源优化；用 Android Debug keystore 签名，**不是生产 release 密钥**）：
+  186,878,935 bytes；SHA-256
+  `FDD6B4A11F6AE29B4F1832715AB93A07C54F26BA884F7D2A7CAED2AFF60DB71F`；
+  `apksigner verify` 与 16 KB `zipalign` 通过。R8 mapping 中
+  `cloud.khor.files.KhorFilesPlugin` 保持原名；API 37/16 KB 上安装、冷启动、
+  `KhorApplication` 环境、`tabs_open`、`notify_finished`（通知栏出现
+  `Khor release` / `R8 notification test`）、`term_pick_folders`（取消返回
+  `[]`）与飞行模式网络回调（`usable=false/true`）均正常，`_mcp_worker`
+  崩溃计数为 0。AAB、生产 keystore 和 arm64 release 未构建。
+- **未执行**：真实 Android 设备的安装与运行、相机真实扫码、中文组字、
+  横屏/刘海、通知点击、后台传输、生产 release 签名/AAB、托管 CI 实际运行。
   arm64 APK 在 x86_64 模拟器的 ARM 翻译层可以起 UI，但 resident 报
   `serve did not start: Read-only file system`；因此 arm64 包目前只有构建/
   签名验证，原生 arm64 运行仍须真机（不能把翻译层失败当成真机结论）。

@@ -12,6 +12,17 @@
 - Android 启动/运行必需的三类系统差异已处理：Application 级环境安装、
   SELinux 禁 hard_link 的原子发布、Rust 标准库文件锁缺失（`flock`）。
 - Tauri 安全版本升级到 2.12.7；通知插件 2.8.1；NPM API 对齐 2.12。
+- API 37 / 16 KB 页大小 x86_64 模拟器验收通过（启动、store、tabs 锁、
+  网络回调、SAF guard）；16 KB `zipalign` 与 ELF `p_align=0x4000` 通过。
+- release 签名配置与 R8 keep 规则已接入，debug-key 签名的 release APK
+  R8 冒烟通过（插件类名保留在 mapping 中）。
+- `.github/workflows/android.yml` 已对 arm64/x86_64 debug APK 构建与校验
+  建模；尚未在 GitHub hosted runner 实际运行。
+- Android 上 `current_exe()` 是 `app_process64`：已禁用 remote-cancel
+  discovery 并让 `mcp_worker::Worker::spawn` 返回明确不支持，消除每秒
+  `_mcp_worker` 崩溃循环。
+- SAF 复制预算已与 Rust 对齐；模拟器用 70 层嵌套目录验证了拒绝路径并确认
+  cache 批次被清理。
 
 ## P0：真机与可分发基线
 
@@ -19,21 +30,22 @@
    ARM 翻译层仅起 UI，resident 报 `serve did not start: Read-only file
    system`。需要一台 API 34–37 的真机跑配对、终端、SAF、通知、键盘、
    返回、切网，并记录设备型号/系统版本/WebView 版本/APK 哈希。
-2. **release 签名与升级测试**：生成/保管正式 keystore，在 Gradle 接入
-   release signing config；构建 arm64 release APK（以及 AAB），验证同签名
-   升级保留身份、R8 后 Kotlin 插件/JNI 方法不被裁掉（`@Keep`）。
-3. **Android CI**：Linux runner 上 `npm ci`、`mobile:static`、Gradle
-   `assembleUniversalDebug`（arm64 + x86_64）、`apksigner verify`；
-   第二阶段在 KVM runner 上跑模拟器 smoke 并归档截图/logcat。当前只有
-   Windows 本机手工验证。
-4. **API 37 / 16 KB page size**：用 API 37 镜像或真机验证 targetSdk 37；
-   `zipalign -c -P 16`、NDK `llvm-readelf` 检查 `.so` 对齐。
+2. **release 签名与升级测试**：签名配置与 R8 keep 已接入；x86_64 release
+   冒烟（debug keystore）已在 API 37/16 KB 上启动并验证插件/JNI 回调；
+   还需生成/保管正式 keystore，构建 arm64 release APK 与 AAB，验证同签名
+   升级保留身份和真机 R8 行为。
+3. **Android CI**：`.github/workflows/android.yml` 已加入 arm64/x86_64
+   debug 构建、static、apksigner/zipalign 检查和上传；还需在 GitHub
+   hosted runner 实际跑通，并在 KVM runner 上加模拟器 smoke 与截图/logcat
+   归档。
+4. **API 37 / 16 KB page size**：x86_64 16 KB API 37 模拟器已验；还需真实
+   arm64 设备/API 37 与 16 KB 设备上的启动、安装与运行验证。
 
 ## P1：手机可靠性补完
 
-1. **SAF 大目录预算**：Kotlin 复制树期间按实际字节、条目数、深度限制并
-   上报失败；与 Rust 的 200 MB / 20,000 条目 / 深度 64 对齐；加取消/低磁盘
-   处理，避免先无限复制再让 Rust 拒绝。
+1. **SAF 大目录预算**：Kotlin 复制树期间已按实际字节、条目数、深度限制并
+   上报失败，与 Rust 的 200 MB / 20,000 条目 / 深度 64 对齐；仍需加复制
+   进度/取消/低磁盘处理。
 2. **系统分享**：给原件增加 `ACTION_SEND` / `ACTION_SEND_MULTIPLE`
    (`ClipData` 只读 URI)，与「打开」「另存」保持三个独立语义。
 3. **file:// 终端链接**：`openSystemFileUri` 现在直接进 `open_link`，Android
@@ -48,6 +60,10 @@
    可用性；不支持时给身份创建一个安全降级，而不是失败。
 6. **通知**：权限引导页（拒绝后的再次请求策略）、通知点击回会话、
    渠道/声音、免打扰下的表现。
+7. **手机本地 Khor Agent MCP worker**：当前 Android 禁用 remote-cancel
+   discovery 和 `mcp_worker::Worker::spawn` 防崩溃循环；若要支持手机本地
+   agent 工具，需要进程内 worker 或可执行的 native helper，并重新验证
+   cancel/MCP 预算与进程包含关系。
 
 ## P2：内嵌网页/借网（完整迁移最大缺口）
 

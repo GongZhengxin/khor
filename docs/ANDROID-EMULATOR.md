@@ -90,6 +90,7 @@ localabstract:webview_devtools_remote_<pid>` 后访问
 | 系统选择器/权限弹窗不误休眠 | SAF 目录选择器打开期间日志同样只有 `system UI still using this app; keep the resident awake`；取消返回后恢复。去 Chrome 仍正常打印 `Background ... Suspend`，回 app 打印 `Foreground ... Resume`，且新 Tauri 不再出现旧的 `android context was not initialized` 日志。 |
 | 网络切换回调 | 飞行模式切换时 `KhorNetwork` 打印 `default network changed: 2 -> 0` / `0 -> 2`，JNI 侧打印 `khor android network: usable=false/true`；stripped `.so` 的 `.dynsym` 仍导出 `Java_cloud_khor_files_KhorFilesPlugin_nativeNetworkChanged`。 |
 | 内容标签文件锁 | 直接调用 `tabs_open`（kind=content）和 `tabs_list` 成功；说明 Android 上 `tabs.rs` 的 `lock`/`unlock` 已走 `flock`，不再报 `try_lock() not supported`。 |
+| SAF 深度预算 | 在 Download 下创建 70 层嵌套的 `khor-too-deep` 并用系统目录选择器选中；Kotlin 在复制阶段立即以 `Folder is nested too deeply` 拒绝，`cache/khor-picked` 未留下批次（Rust 侧统一显示 `Native folder selection is unavailable on this device`）。 |
 | 返回表层判定 | DOM 注入被动通知（`role=dialog data-notice-island`）、`data-state=closed` 对话框、忙的附件面板后 `__khorAndroidBack()` 均返回 `false`；注入图片标注层返回 `true`。 |
 | 文件投递 | 宿主机 `khor drop --on <手机名> <file>` 把文件放到手机 `files/khor-drop/`，文件大小一致。 |
 
@@ -104,6 +105,8 @@ localabstract:webview_devtools_remote_<pid>` 后访问
 | 文件锁 | `tabs_open`（kind=content）在 API 37 上成功，未出现 `try_lock() not supported`。 |
 | 网络回调 | 飞行模式开关触发 `KhorNetwork default network changed: 2 -> 0 network 100 -> 0` / `0 -> 2 network 0 -> 101`，JNI 打印 `usable=false/true`。 |
 | SAF/生命周期 | `term_pick_folders` 打开系统选择器期间只出现 `system UI still using this app; keep the resident awake`；取消后 Promise 返回 `[]`。 |
+| MCP 子进程循环 | 修复前 `app_process64 _mcp_worker` 每秒崩溃（`ANDROID_DATA environment variable unset`）；修复后的最终 debug APK 在 API 37 与 API 36 上启动后，`logcat -b crash` 中该崩溃计数为 0；API 37 上 `tabs_open` 与网络回调仍正常。 |
+| release/R8 冒烟 | 用 Debug keystore 签名的 x86_64 release APK 在 API 37/16 KB 上安装并冷启动成功；`KhorApplication` 环境、`tabs_open`、通知（`notify_finished` 后通知栏出现标题/正文）、`term_pick_folders`（取消返回 `[]`）和网络回调均正常；`_mcp_worker` 崩溃计数为 0；R8 mapping 保留 `cloud.khor.files.KhorFilesPlugin`。 |
 | 16 KB 对齐 | 两个调试 APK 的 `zipalign -c -P 16 -v 4` 均 `Verification successful`；两个 ABI 的 `libkhor_gui.so` 的 `LOAD` 段 `p_align` 均为 `0x4000`。 |
 
 API 37 首次打开时系统 Launcher 可能因模拟器刚启动而 ANR，关掉 Launcher
@@ -142,6 +145,15 @@ ANR 后 Khor 正常；这不是 Khor 的 ANR。模拟器 `-gpu auto` 配合修�
    `tauri-plugin-notification 2.8.1`、`@tauri-apps/api 2.12.5`，覆盖
    `GHSA-w28w-mhc8-qvjv` 修复版本；升级后旧日志里的
    `ndk-context ... android context was not initialized` 不再出现。
+9. **Android 不能把自己重新执行为子进程**：`std::env::current_exe()` 在
+   Android app 里是 `/system/bin/app_process64`，不是 Rust 可执行文件。
+   remote-cancel 的后台发现每秒尝试 `Worker::spawn`，子进程
+   `/system/bin/app_process64 _mcp_worker` 以 `ANDROID_DATA environment
+   variable unset` 崩溃，循环消耗 CPU/日志并可能拖出 ANR（在 API 36 debug
+   与 API 37/release 上都能复现）。Android 上 `remote_cancel::pump` 不再启动
+   discovery，`mcp_worker::Worker::spawn` 返回不支持错误；手机本来就不托管
+   会话/agent。若要让手机本地运行 Khor Agent 的 MCP 工具，需要进程内 worker
+   或打包一个可执行的 native helper。
 
 ## 调试备注
 
@@ -154,7 +166,8 @@ ANR 后 Khor 正常；这不是 Khor 的 ANR。模拟器 `-gpu auto` 配合修�
 ## 还没在模拟器/真机过完
 
 - 真实相机扫码（模拟器没有可用的相机画面；只验证了权限弹窗和扫码入口）。
-- 真实 arm64 设备安装、启动和手感；API 37 行为、16 KB page size。
+- 真实 arm64 设备安装、启动和手感（API 37 + 16 KB page 的 x86_64 模拟器
+  已验；arm64 真机未验）。
   arm64 APK 在 x86_64 模拟器的 ARM 翻译层里只到达 UI，resident 报
   `serve did not start: Read-only file system`，原生 arm64 运行未验证。
 - 中文输入法组字、刘海/挖孔几何、横屏、三键/手势导航矩阵。
