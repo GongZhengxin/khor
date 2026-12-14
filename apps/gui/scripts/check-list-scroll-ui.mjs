@@ -5,6 +5,10 @@ import {basename, join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createServer} from 'vite';
 import {chromium, webkit} from 'playwright-core';
+import {listAtHome, listFocusVisible, listReadingAt} from './lib/list-scroll-position.mjs';
+import {checkListScrollAnchor} from "./check-list-scroll-anchor.mjs";
+
+checkListScrollAnchor();
 
 const gui = fileURLToPath(new URL('..', import.meta.url));
 const fixture = mkdtempSync(join(gui, '.list-scroll-check-'));
@@ -182,21 +186,24 @@ try {
     await page.locator('[data-side-row="session-0"] [data-side-open]').focus();
     assert(await page.locator('[data-side-row]').count() < 40, 'the long side list only mounts nearby rows');
     await page.keyboard.press('End');
-    await page.waitForFunction(() => document.activeElement?.closest('[data-side-row]')?.getAttribute('data-side-row') === 'session-999');
+    await page.waitForFunction(listFocusVisible, {row: 'session-999'});
     await page.keyboard.press('ArrowUp');
-    await page.waitForFunction(() => document.activeElement?.closest('[data-side-row]')?.getAttribute('data-side-row') === 'session-998');
+    await page.waitForFunction(listFocusVisible, {row: 'session-998'});
     await page.keyboard.press('Home');
-    await page.waitForFunction(() => document.activeElement?.matches('[data-side-group="pin"]'));
+    await page.waitForFunction(listAtHome);
+    await page.keyboard.press('ArrowDown');
+    await page.waitForFunction(listFocusVisible, {row: 'session-0'});
+    await page.keyboard.press('ArrowUp');
+    await page.waitForFunction(listAtHome);
     assert(await page.locator('[data-side-row]').count() < 40, 'jumping between the ends keeps the list virtual');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await portBox.evaluate(el => { el.scrollTop = 30_000; });
-    await page.waitForFunction(() => [...document.querySelectorAll('[data-side-row]')]
-      .some(row => Number(row.dataset.sideRow.split('-').at(-1)) > 100));
-    const reading = await portBox.evaluate(el => {
-      const top = el.getBoundingClientRect().top;
-      const row = [...el.querySelectorAll('[data-side-row]')].find(row => row.getBoundingClientRect().bottom > top);
-      return row && { id: row.dataset.sideRow, offset: row.getBoundingClientRect().top - top };
-    });
+    // A retained End range can still be mounted after scrollTop changes.
+    // Wait for the requested origin and an actually intersecting row together;
+    // return its identity and offset from that same browser observation.
+    const anchor = await page.waitForFunction(listReadingAt, {top: 30_000, after: 100});
+    const reading = await anchor.jsonValue();
+    await anchor.dispose();
     assert(reading && Number(reading.id.split('-').at(-1)) > 100, 'scrolled into the middle of the collection');
     const readingRow = page.locator(`[data-side-row="${reading.id}"]`);
     const waitForAnchor = async () => {
@@ -235,7 +242,28 @@ try {
   }
   console.log('List scroll UI: native ownership, direction reversal, cancellation, refresh and horizontal actions passed');
 } catch (error) {
-  if (browser) {try {await browser.contexts()[0]?.pages()[0]?.screenshot({path: join(out, 'failure.png')});} catch {}}
+  if (browser) {
+    const page = browser.contexts()[0]?.pages()[0];
+    try { await page?.screenshot({path: join(out, 'failure.png')}); } catch {}
+    try {
+      const position = await page?.evaluate(() => {
+        const port = document.querySelector('[data-pane-body]');
+        const view = port?.getBoundingClientRect();
+        const active = document.activeElement;
+        return {scrollTop: port?.scrollTop, viewport: view && {top: view.top, bottom: view.bottom},
+          scrollPadding: port && {top: getComputedStyle(port).scrollPaddingTop, bottom: getComputedStyle(port).scrollPaddingBottom},
+          focusedRow: active?.closest('[data-side-row]')?.getAttribute('data-side-row'),
+          focusedGroup: active?.getAttribute('data-side-group'),
+          mounted: [...(port?.querySelectorAll('[data-side-row]') ?? [])].map(row => {
+            const bounds = row.getBoundingClientRect();
+            return {id: row.dataset.sideRow, top: bounds.top, bottom: bounds.bottom,
+              intersects: !!view && bounds.bottom > view.top && bounds.top < view.bottom,
+              sub: row.querySelector('[data-side-sub]')?.textContent};
+          })};
+      });
+      writeFileSync(join(out, 'failure-position.json'), JSON.stringify(position, null, 2));
+    } catch {}
+  }
   throw error;
 } finally {
   writeFileSync(join(out, 'report.json'), JSON.stringify(results, null, 2));

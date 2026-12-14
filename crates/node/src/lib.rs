@@ -2246,8 +2246,13 @@ impl Node {
                 }
             }
         }
-        agents.extend(self.agents_loaded()?.doc.all());
+        agents.extend(self.registered_agents()?);
         Ok(agents.into_iter().collect())
+    }
+
+    /// Explicit registrations, independently of shipped or detected defaults.
+    pub fn registered_agents(&self) -> Result<Vec<(String, AgentSpec)>, String> {
+        Ok(self.agents_loaded()?.doc.all())
     }
 
     /// A registration takes precedence over the shipped launch default.
@@ -2671,9 +2676,11 @@ impl Node {
     /// instead of an exit status to interpret, and it does not depend
     /// on which `PATH` the process-spawning layer decides to search.
     pub fn agent_launch(spec: &AgentSpec) -> Result<String, String> {
-        let mut launch: serde_json::Value =
-            serde_json::from_str(&Self::launch_on(spec, Self::user_path())?)
-                .map_err(|e| e.to_string())?;
+        let mut launch: serde_json::Value = serde_json::from_str(&Self::launch_on(
+            &agent_fleet::local_launch_spec(spec),
+            Self::user_path(),
+        )?)
+        .map_err(|e| e.to_string())?;
         // The shipped adapter translates the agent installed on this home.
         // Paths are resolved locally, never stored in the replicated Spec.
         for (registry, native, variable) in [
@@ -2693,7 +2700,7 @@ impl Node {
             }
             let installed = if std::env::var_os(variable).is_some() {
                 true
-            } else if let Some(program) = agent_fleet::program(native) {
+            } else if let Some(program) = agent_fleet::adapter_program(native) {
                 launch["env"][variable] = serde_json::json!(program);
                 true
             } else {
@@ -5280,27 +5287,26 @@ impl Node {
 
     fn picked_agent(&self, agent: &str) -> Result<Picked, String> {
         let native = if agent.is_empty() { "claude" } else { agent };
-        if let Some(alias) = match native {
-            "claude" => Some("claude-acp"),
-            "codex" => Some("codex-acp"),
-            _ => None,
-        } {
-            // A deliberate registration wins even if its executable is missing:
-            // failure must name that configuration, never switch providers.
-            if let Some(spec) = self
-                .agents_loaded()?
-                .doc
-                .get(alias)
-                .or_else(|| agent_fleet::acp_spec(native))
-            {
-                return Ok(Picked::Registered(native.into(), spec));
+        let (alias, program, shim) = match native {
+            adaptor::claude::VENDOR => ("claude-acp", "KHOR_CLAUDE", Picked::Claude),
+            adaptor::codex::VENDOR => ("codex-acp", "KHOR_CODEX", Picked::Codex),
+            name => {
+                let spec = self.agent_or_refuse(name)?;
+                return Ok(Picked::Registered(name.to_owned(), spec));
             }
+        };
+        // A deliberate registration wins even if its executable is missing.
+        // Otherwise a pinned vendor executable belongs to the native shim:
+        // finding npx must not switch the program or its login context.
+        if let Some(spec) = self.agents_loaded()?.doc.get(alias) {
+            return Ok(Picked::Registered(native.into(), spec));
         }
-        Ok(match agent {
-            "" | adaptor::claude::VENDOR => Picked::Claude,
-            adaptor::codex::VENDOR => Picked::Codex,
-            name => Picked::Registered(name.to_owned(), self.agent_or_refuse(name)?),
-        })
+        if std::env::var_os(program).is_none()
+            && let Some(spec) = agent_fleet::acp_spec(native)
+        {
+            return Ok(Picked::Registered(native.into(), spec));
+        }
+        Ok(shim)
     }
 
     /// Opens a fresh agent session where the wizard pointed (会话身份批B:
@@ -6742,11 +6748,11 @@ pub(crate) fn find_program(command: &str, path: &str) -> Option<String> {
         }
     };
     let candidate = std::path::Path::new(command);
+    #[cfg(not(windows))]
     let names = vec![candidate.to_path_buf()];
     #[cfg(windows)]
     let names = {
-        let mut values = names;
-        #[cfg(windows)]
+        let mut values = Vec::new();
         if candidate.extension().is_none() {
             let extensions =
                 std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
@@ -6759,6 +6765,9 @@ pub(crate) fn find_program(command: &str, path: &str) -> Option<String> {
                 values.push(std::path::PathBuf::from(name));
             }
         }
+        // npm places a POSIX shell script next to the Windows .cmd shim.
+        // Prefer PATHEXT matches within each directory, preserving PATH order.
+        values.push(candidate.to_path_buf());
         values
     };
     if candidate.is_absolute() || candidate.components().count() > 1 {

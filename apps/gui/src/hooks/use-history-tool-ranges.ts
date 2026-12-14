@@ -9,7 +9,7 @@ import {HISTORY_CACHE_LIMITS} from '@/lib/history-window';
 import type {projectHistory} from '@/lib/history-paint';
 type Projection=ReturnType<typeof projectHistory>;
 type Fact={handled:boolean;tools:HistoryTool[]};
-/** Prove raw records are tools before an automatic content preview can hydrate them. */
+/** Resolve verified tool and control records before falling back to a content preview. */
 export function useHistoryToolRanges(id:string,binding:string|null,epoch:number,projection:Projection|undefined,snapshot:string|null|undefined,sourceBytes=0){
  const visible=useHistoryForeground();
  const references=projection?.references??[],owner=JSON.stringify([id,binding,epoch]);
@@ -40,6 +40,8 @@ export function useHistoryToolRanges(id:string,binding:string|null,epoch:number,
    if(!fact?.handled||count+fact.tools.length>HISTORY_CACHE_LIMITS.entries){refs.push(ref);continue;}count+=fact.tools.length;
    for(const tool of fact.tools){const s=tool.summary,p=s.selected,key=`${p.start}:${p.item}`;if(seen.has(key))continue;seen.add(key);entries.push({key:`${p.start}:${p.item}`,record:{...p,cursor:tool.selected_cursor,missing_start:false,missing_end:false},starts_message:false,tool_deferred:s.detail,tool_summary:tool,frame:{kind:'note',update:{update:{sessionUpdate:'tool_call_update',toolCallId:s.id,title:s.title,kind:s.kind,status:s.status}}}});}
   }
-  return entries.length?{entries:[...projection.entries,...entries].sort((a,b)=>(a.record?.start??0)-(b.record?.start??0)||(a.record?.item??0)-(b.record?.item??0)),references:refs}:null;
+  // A complete metadata range is handled even when it yielded no tool rows.
+  if (!entries.length) return refs.length === references.length ? null : {entries:projection.entries,references:refs};
+  return {entries:[...projection.entries,...entries].sort((a,b)=>(a.record?.start??0)-(b.record?.start??0)||(a.record?.item??0)-(b.record?.item??0)),references:refs};
  },[projection,state,owner,reusable]);
 }

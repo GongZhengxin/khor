@@ -37,8 +37,10 @@ on:
       retry_runner:
         description: Runner for testing an existing MSI
         type: choice
-        default: windows-2025
-        options: [windows-2025, windows-2022]
+        # Match windows-desktop's installed-app job. The 2025 runner
+        # can refuse WebView2 CDP connections (runner-images#14738).
+        default: windows-2022
+        options: [windows-2022, windows-2025]
   push:
     branches: ['verify/windows-desktop-*']
 
@@ -60,7 +62,7 @@ jobs:
     uses: ./.github/workflows/windows-desktop.yml
   existing-package:
     if: ${{ inputs.package_run != '' }}
-    runs-on: ${{ inputs.retry_runner || 'windows-2025' }}
+    runs-on: ${{ inputs.retry_runner || 'windows-2022' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

@@ -10,6 +10,7 @@ export type AttachmentCleanup = { failures: number; last: string | null };
 export function attachmentView<Opened>(id: string, kind: AttachmentKind, transport: Transport) {
   let stopped = false;
   let lease: string | null = null;
+  let begun: Promise<string> | null = null;
   let opening: Promise<Opened> | null = null;
   let releasing: Promise<void> | null = null;
   let failures = 0;
@@ -23,7 +24,9 @@ export function attachmentView<Opened>(id: string, kind: AttachmentKind, transpo
       last = String(error).slice(0, 512);
     });
   };
-  const begun = Promise.resolve().then(() => {
+  // WKWebView can suspend the first layout frame while the window is
+  // hidden. Reserve the bounded, expiring pending slot only on open.
+  const begin = () => begun ??= Promise.resolve().then(() => {
     if (stopped) throw closed();
     return transport.begin(id, kind);
   }).then(async key => {
@@ -31,18 +34,16 @@ export function attachmentView<Opened>(id: string, kind: AttachmentKind, transpo
     if (stopped) { await release(); throw closed(); }
     return key;
   });
-  // Construction and disposal may happen without an open call (StrictMode).
-  void begun.catch(() => {});
   const dispose = async (): Promise<AttachmentCleanup> => {
     stopped = true;
-    await begun.catch(() => {});
+    await begun?.catch(() => {});
     await release();
     return { failures, last };
   };
   return {
     id,
     open(work: (lease: string) => Promise<Opened>): Promise<Opened> {
-      return opening ??= begun.then(key => {
+      return opening ??= begin().then(key => {
         if (stopped) throw closed();
         return work(key);
       }).catch(async error => { await dispose(); throw error; });

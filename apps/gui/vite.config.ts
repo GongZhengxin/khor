@@ -1,8 +1,28 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { readFileSync, readdirSync, realpathSync } from "node:fs";
 import { defineConfig, mergeConfig, searchForWorkspaceRoot, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+
+// Glisse 1.0.2 keeps a 1.5s click guard after a touch hold. When the
+// release lands on the portal, that guard remains armed on the source row.
+// A new primary press starts a new gesture. Keep Glisse's protection for
+// the old release, including when it lands back on the original row.
+// Apply only to the locked ESM entry, in memory, in both Lab and the App.
+const contextMenuGesture: Plugin = {
+  name: "glisse-context-menu-gesture",
+  enforce: "pre",
+  transform(code, id) {
+    if (!id.endsWith("/glisse/dist/index.js")) return null;
+    const press = "pressed.current = document.activeElement;";
+    if (createHash("sha256").update(code).digest("hex") !==
+        "ae5333b33858508fdfd008041da834fe42210357b1fdc79506d59ad574f6bc8f") {
+      this.error("Recheck the Glisse long-press fix before updating the SDK");
+    }
+    return code.replace(press, `if (event.isPrimary) held.current = -Infinity;\n\t\t\t${press}`);
+  },
+};
 
 // KaTeX's sheet names three files per font (woff2, woff, ttf) and the
 // bundler would ship all three — about 0.8 MB the binary carries and no
@@ -110,7 +130,7 @@ const previewAssets: Plugin = {
 // 1430, not tauri's usual 1420: mandala's dev server owns 1420 on this
 // machine and the two must be able to run side by side.
 export const sharedConfig = defineConfig({
-  plugins: [react(), tailwindcss(), katexWoff2Only, previewAssets],
+  plugins: [contextMenuGesture, react(), tailwindcss(), katexWoff2Only, previewAssets],
   resolve: { alias: {
     "@": path.resolve(import.meta.dirname, "src"),
     "@office-parser": path.resolve(import.meta.dirname, "node_modules/@silurus/ooxml/dist"),
@@ -127,7 +147,8 @@ export const sharedConfig = defineConfig({
   optimizeDeps: {
     // Vite 7's dev prebundle moves the viewer's worker assets away from
     // their import.meta.url paths. Build-time asset resolution is separate.
-    exclude: ["@silurus/ooxml"],
+    // Keep the same context-menu fix in development and production.
+    exclude: ["@silurus/ooxml", "glisse"],
     ...(process.env.KHOR_FACE_GATE ? { entries: ["index.html"] } : {}),
   },
   // **One chunk, because a second one cannot be fetched on Windows**

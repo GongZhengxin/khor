@@ -133,16 +133,7 @@ impl Input {
         if !events.is_empty() {
             return Self::Other;
         }
-        if matches!(
-            update["update"]["sessionUpdate"].as_str(),
-            Some(
-                "available_commands_update"
-                    | "current_mode_update"
-                    | "config_option_update"
-                    | "session_info_update"
-                    | "usage_update"
-            )
-        ) {
+        if journal::is_control_update(&update) {
             return Self::Control;
         }
         Chunk::from_update(line, update).map_or(Self::Other, Self::Text)

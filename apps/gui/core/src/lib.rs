@@ -958,7 +958,12 @@ fn open(root: &Path) -> Result<Node, String> {
 }
 
 async fn open_async(root: &Path) -> Result<Node, String> {
-    Node::open_async(root.to_path_buf()).await
+    // Constructor admission is bounded, but the admitted filesystem/trust
+    // phase is synchronous. Keep it off the async executor as well as AppKit.
+    let root = root.to_path_buf();
+    tokio::task::spawn_blocking(move || Node::open(root))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 fn try_open(root: &Path) -> Result<Node, String> {
@@ -2244,19 +2249,24 @@ pub fn takeover_term(root: &Path, id: &str) -> Result<(), String> {
 pub struct AgentRow {
     pub name: String,
     pub command: String,
+    /// An explicit configuration, not an installation or handshake claim.
+    pub registered: bool,
 }
 
-/// Every ACP agent this person has named (`khor_sync::agents`), sorted.
-///
-/// khor's own two are **not** in here: they are not registrations, they
-/// have shims of their own, and a wizard that listed them from the same
-/// place would have to invent entries nobody made. The face puts them
-/// beside this list, which is what they are.
+/// Effective ACP launch routes, sorted, retaining whether each was explicitly
+/// configured independently of shipped defaults and detected installations.
 pub fn agents(root: &Path) -> Result<Vec<AgentRow>, String> {
-    Ok(open(root)?
+    let node = open(root)?;
+    let registered: std::collections::HashSet<_> = node
+        .registered_agents()?
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    Ok(node
         .agents()?
         .into_iter()
         .map(|(name, spec)| AgentRow {
+            registered: registered.contains(&name),
             name,
             command: spec.typed(),
         })
@@ -3200,6 +3210,9 @@ pub fn set_paused(root: &Path, on: bool) -> Result<(), String> {
 pub fn set_machine_paused(root: &Path, machine: &str, on: bool) -> Result<String, String> {
     open(root)?.set_machine_paused(machine, on)
 }
+
+#[cfg(test)]
+mod async_open_tests;
 
 #[cfg(test)]
 mod wizard_agent_tests {

@@ -25,6 +25,8 @@ mod app_update_install;
 #[cfg(desktop)]
 mod app_updates;
 #[cfg(desktop)]
+mod main_window;
+#[cfg(desktop)]
 mod update_admission;
 
 #[cfg(desktop)]
@@ -2810,7 +2812,7 @@ fn build_the_window(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Er
             traffic::remember(lights);
             win = win.traffic_light_position(tauri::LogicalPosition::new(
                 traffic::X,
-                traffic::inset_y(traffic::PANE_HEAD, &lights),
+                traffic::window_inset_y(&lights),
             ));
         }
     }
@@ -3265,17 +3267,7 @@ fn show_settings_for(
     pane: Option<String>,
     machine: Option<String>,
 ) -> tauri::Result<()> {
-    use tauri::{Emitter, Manager};
-    let main = app
-        .get_webview_window("main")
-        .ok_or_else(|| std::io::Error::other("main application window is unavailable"))?;
-    main.show()?;
-    main.unminimize()?;
-    main.set_focus()?;
-    main.emit(
-        "settings:open",
-        serde_json::json!({ "pane": pane, "machine": machine }),
-    )
+    main_window::show_settings_for(app, pane, machine)
 }
 
 #[tauri::command]

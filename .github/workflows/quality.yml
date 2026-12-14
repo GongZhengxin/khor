@@ -129,6 +129,7 @@ jobs:
           FACE_ONLY=scan PAIRING_BUNDLE=dist PAIRING_WEBKIT=1 FACE_PORT=1459 npm run face
           node dev/lab/check-app.mjs
           LAB_CHECKS=session-import LAB_REPORT="$LAB_REPORT/session-import" node dev/lab/check-app.mjs
+          LAB_CHECKS=menu-activation LAB_REPORT="$LAB_REPORT/menu-activation" node dev/lab/check-app.mjs
           LAB_CHECKS=session-attention LAB_REPORT="$LAB_REPORT/session-attention" node dev/lab/check-app.mjs
           LAB_CHECKS=office-preview LAB_REPORT="$LAB_REPORT/office-preview" node dev/lab/check-app.mjs
           node dev/lab/check-hot.mjs
@@ -415,6 +416,11 @@ jobs:
           cargo test --locked -p khor-node --lib paired_acp_message_history
           cargo test --locked -p khor-node --lib transcript_page::messages
           cargo test --locked -p khor-gui-core --test message_history
+      - name: Verify tmux control encoding, history and real terminal attachment
+        run: |
+          tmux -V
+          cargo test --locked -p khor-node --lib adaptor::tmux::tests -- --nocapture --test-threads=1
+          cargo test --locked --no-fail-fast -p khor-node --test host_shell_tmux --test host_tmux_attach --test tmux_extkeys --test tmux_mouse -- --nocapture --test-threads=1
       - name: Verify network configuration and self-hosted relay isolation
         run: |
           cargo test --locked -p khor-net --lib configuration::tests
@@ -449,6 +455,10 @@ jobs:
       - name: Verify terminal connection failure and recovery boundaries
         run: |
           cargo test --locked -p khor-node --lib acp_management::tests -- --test-threads=1
+          # The same routing test must preserve pinned native programs even
+          # when the runner has npx. A registered ACP launch still wins.
+          command -v npx
+          KHOR_CLAUDE=/fixture/claude KHOR_CODEX=/fixture/codex cargo test --locked -p khor-node --lib acp_management::tests::setup_and_creation_resolve_builtins_without_extension_registrations -- --exact
           cargo test --locked -p khor-node --lib acp_process::tests -- --test-threads=1
           cargo test --locked -p khor-node --lib adaptor::media::tests -- --test-threads=1
           cargo test --locked -p khor-node --lib dsh_ -- --test-threads=1
@@ -657,7 +667,7 @@ jobs:
       - name: Run the selected interaction groups and retain all failures
         run: |
           failed=0
-          gates=(updates-ui recent-places-ui lock-state ai-elements scroll-compose editor-overwrite chat-poll chat-cancel viewport-resume page-retention-ui browser-yield native-events native-helpers chat-recovery ended-terminal khor-conversations-ui list-scroll-ui file-handoff file-office-ui file-pdf-ui workspace-content-ui terminal-links-ui notification-ui key-row-ui workspace-move-ui dialogs attachment-ui)
+          gates=(updates-ui recent-places-ui lock-state ai-elements scroll-compose editor-overwrite chat-poll chat-cancel viewport-resume page-retention-ui browser-yield native-events native-helpers chat-recovery ended-terminal khor-conversations-ui list-scroll-ui file-handoff file-office-ui file-pdf-ui workspace-content-ui terminal-links-ui notification-ui key-row-ui workspace-move-ui dialogs attachment-ui windows-browse-ui session-import-environment)
           if [ "$KHOR_QUALITY_SUITE" = updates ]; then
             gates=(updates-ui)
           elif [ "$KHOR_INTERACTION_SCOPE" = settings ]; then
@@ -768,3 +778,19 @@ jobs:
             ${{ runner.temp }}/agent-process.log
             ${{ runner.temp }}/gui-fanout.log
           if-no-files-found: warn
+
+  quality-gate:
+    name: ${{ (inputs.suite == '' || inputs.suite == 'all') && (inputs.interaction_scope == '' || inputs.interaction_scope == 'all') && 'Quality gate' || 'Focused quality checks' }}
+    needs: [session-execution, dsh-integration, runtime-store, session-attention-unit, frontend, developer-lab, scripts, mac-icon, mac-updates, ios-native-ui, ios-terminal-keyboard, agent, node-native, ssh-install-native, scroll-browser, gui, windows-agent-process]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Require every selected quality check and every full-suite dependency
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          SUITE: ${{ inputs.suite }}
+          REUSE_FRONTEND: ${{ inputs.reuse_frontend }}
+          INTERACTION_SCOPE: ${{ inputs.interaction_scope }}
+        run: python3 scripts/quality_gate.py

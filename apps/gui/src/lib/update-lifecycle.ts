@@ -41,7 +41,11 @@ export function followUpdatePreparation(): () => void {
     }
     try {
       await replyToUpdatePreparation(nonce, blocked);
-    } catch { release(); }
+    } catch {
+      // A resumed transaction may fail after its replacement already owns
+      // the window. Only this nonce may release its preparation state.
+      if (active === nonce) release();
+    }
   });
   const resume = listenNativeEvent<string>("app-update:resume", nonce => { if (active === nonce) release(); });
   return () => {

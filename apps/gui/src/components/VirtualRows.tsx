@@ -10,11 +10,13 @@ type VirtualRowsOptions = {
   positioned?: boolean;
   /** Nested lists join an existing viewport without resetting its position. */
   sharedScroll?: boolean;
+  /** Keyboard list navigation must respect its measured native header/footer. */
+  scrollPadding?: boolean;
 };
 
 export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
   items: readonly T[], itemKey: (item: T, index: number) => Key, estimatedHeight: number | ((index: number) => number),
-  { retainedKey, scrollSelector, enabled = true, follow, positioned = false, sharedScroll = false }: VirtualRowsOptions = {},
+  { retainedKey, scrollSelector, enabled = true, follow, positioned = false, sharedScroll = false, scrollPadding = false }: VirtualRowsOptions = {},
 ) {
   // A short chat needs the same keyed and iOS gesture compensation as a
   // long chat. Switching to native flow drops that compensation on prepend.
@@ -30,7 +32,7 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     body.current = element;
     setList(element);
   }, []);
-  const [geometry, setGeometry] = useState<{ element: HTMLElement | null; margin: number }>({ element: null, margin: 0 });
+  const [geometry, setGeometry] = useState<{ element: HTMLElement | null; margin: number; paddingStart: number; paddingEnd: number }>({ element: null, margin: 0, paddingStart: 0, paddingEnd: 0 });
   const [focusedKey, setFocusedKey] = useState<Key>();
   const [focus, setFocus] = useState<{ index: number; selector: string; last: boolean }>();
   useLayoutEffect(() => {
@@ -41,7 +43,14 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     const scroll = element;
     const update = () => {
       const margin = Math.round(list.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop - scroll.clientTop);
-      setGeometry(previous => previous.element === scroll && previous.margin === margin ? previous : { element: scroll, margin });
+      // CSS scroll-padding describes the same measured header/footer used by
+      // native scrollIntoView. Cache it with geometry rather than reading style
+      // on each virtualizer scroll render; only side-list navigation opts in.
+      const padding = scrollPadding ? getComputedStyle(scroll) : null;
+      const paddingStart = Number.parseFloat(padding?.scrollPaddingTop ?? "") || 0;
+      const paddingEnd = Number.parseFloat(padding?.scrollPaddingBottom ?? "") || 0;
+      setGeometry(previous => previous.element === scroll && previous.margin === margin && previous.paddingStart === paddingStart && previous.paddingEnd === paddingEnd
+        ? previous : { element: scroll, margin, paddingStart, paddingEnd });
     };
     update();
     const observer = new ResizeObserver(update);
@@ -60,7 +69,7 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
       if (node === scroll) break;
     }
     return () => { observer.disconnect(); mutation.disconnect(); };
-  }, [list, scrollSelector, enabled]);
+  }, [list, scrollSelector, enabled, scrollPadding]);
   const keyOf = useRef(itemKey);
   keyOf.current = itemKey;
   // TanStack owns the native origin and all prepend compensation. Artificial
@@ -86,6 +95,8 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     overscan,
     rangeExtractor,
     scrollMargin: geometry.margin,
+    scrollPaddingStart: geometry.paddingStart,
+    scrollPaddingEnd: geometry.paddingEnd,
     // A chat keeps its keyed reading anchor when follow is paused, too.
     // Switching to start anchoring on an upward gesture disables prepend and
     // trim compensation exactly when a historical reader needs it.
@@ -93,6 +104,20 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     followOnAppend: follow ?? false,
     scrollEndThreshold: follow === false ? -1 : 1,
   });
+  /** A checkpoint needs both the measured row and its settled scroll origin.
+   * A short estimated list is bottom-aligned by the chat column; measuring a
+   * tall first row moves that origin. Restoring before that shift loses it. */
+  const readingRowReady = (content: HTMLElement) => {
+    const row=content.closest<HTMLElement>('[data-index]'), list=body.current, scroll=geometry.element;
+    if(!row||row.parentElement!==list||!list||!scroll)return false;
+    const item=virtualizer.getVirtualItems().find(item=>item.index===Number(row.dataset.index));
+    if(!item||!virtualizer.itemSizeCache.has(item.key))return false;
+    const bounds=list.getBoundingClientRect(), view=scroll.getBoundingClientRect();
+    return Math.abs((virtualizer.scrollOffset??0)-scroll.scrollTop)<=1
+      && Math.abs(row.getBoundingClientRect().height-item.size)<=1
+      && Math.abs(bounds.height-virtualizer.getTotalSize())<=1
+      && Math.round(bounds.top-view.top+scroll.scrollTop-scroll.clientTop)===virtualizer.options.scrollMargin;
+  };
   useLayoutEffect(() => {
     if (!positioned) return;
     // A prepended ACP page can extend an already measured paragraph above
@@ -124,7 +149,7 @@ export function useVirtualRows<T, E extends HTMLElement = HTMLDivElement>(
     target.focus({ preventScroll: true });
     setFocus(undefined);
   });
-  return { body, setBody, virtualizer, setFocusedKey, setFocus, positioned, preserveReadingRow,
+  return { body, setBody, virtualizer, setFocusedKey, setFocus, positioned, preserveReadingRow, readingRowReady,
     indexOfItem: (index: number) => index };
 }
 

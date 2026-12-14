@@ -10,6 +10,7 @@ use std::{
 #[path = "session_content/reference.rs"]
 mod reference;
 pub use reference::{ContentLocator, ContentReference, ReadBinding};
+mod codex_archive;
 mod configuration;
 pub use configuration::read_bound_configuration;
 #[path = "session_content/remote.rs"]
@@ -296,13 +297,21 @@ impl NativeTranscript {
         if provider == Provider::Dsh {
             return Self::resolve_dsh(root, leaf, exact);
         }
-        Self::resolve_in(
+        let mut source = Self::resolve_in(
             adaptor::claude_home(root),
             adaptor::codex_home(root),
             provider,
             leaf,
             exact,
-        )
+        )?;
+        if let Some(entry) = source.as_mut()
+            && provider == Provider::Codex
+            && adaptor::codex::is_compressed(&entry.path)
+        {
+            entry.path = codex_archive::snapshot(root, &entry.path, &entry.native_id)
+                .map_err(|_| Unavailable::Unreadable)?;
+        }
+        Ok(source)
     }
     /// Where DSH's conversation for this id is, as a file the reader can
     /// parse: decompressed under `{root}/.khor/cache/dsh/`.
@@ -315,7 +324,7 @@ impl NativeTranscript {
         // The id a reference carries is the one DSH's own header states;
         // the locator tries the directory named after it first, so the
         // usual resolve costs one path probe, not a scan of the store.
-        let Some(file) = crate::dsh_sessions::file_for(wanted) else {
+        let Some(file) = crate::dsh_sessions::file_for_in(&adaptor::dsh_home(root), wanted) else {
             return Ok(None);
         };
         let text =
@@ -351,21 +360,15 @@ impl NativeTranscript {
                     native_id,
                     parse: adaptor::claude::utterances_of,
                 }),
-            Provider::Codex => {
-                let codex = adaptor::codex::Codex::at(codex_home);
-                let Some(native_id) = codex
-                    .unique_session_id(leaf, exact)
-                    .map_err(|_| Unavailable::AmbiguousSource)?
-                else {
-                    return Ok(None);
-                };
-                codex.rollout_path(&native_id).map(|path| Self {
+            Provider::Codex => adaptor::codex::Codex::at(codex_home)
+                .unique_history(leaf, exact)
+                .map_err(|_| Unavailable::AmbiguousSource)?
+                .map(|(native_id, path)| Self {
                     path,
                     provider,
                     native_id,
                     parse: adaptor::codex::utterances_of,
-                })
-            }
+                }),
         })
     }
     pub(crate) fn recorded_cwd(&self, root: &Path) -> Option<PathBuf> {
@@ -377,9 +380,11 @@ impl NativeTranscript {
             }
             // The header states the directory; the same locator finds the
             // file, and one frame answers the question.
-            Provider::Dsh => crate::dsh_sessions::file_for(&self.native_id)
-                .and_then(|file| crate::dsh_sessions::cwd_of(&file))
-                .map(PathBuf::from),
+            Provider::Dsh => {
+                crate::dsh_sessions::file_for_in(&adaptor::dsh_home(root), &self.native_id)
+                    .and_then(|file| crate::dsh_sessions::cwd_of(&file))
+                    .map(PathBuf::from)
+            }
         }
     }
     pub(crate) fn native_reference(&self) -> (Provider, &str) {

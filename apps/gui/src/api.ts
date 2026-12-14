@@ -272,11 +272,18 @@ export const appUpdatesAvailable = hasAppUpdates();
 const KEY_HELD = "khor.web.key";
 const webKey: string | null = (() => {
   const fromLink = params.get("k");
-  if (fromLink === null) return window.localStorage.getItem(KEY_HELD);
-  window.localStorage.setItem(KEY_HELD, fromLink);
+  if (fromLink === null) {
+    try { return window.localStorage.getItem(KEY_HELD); }
+    catch { return null; }
+  }
+  // Storage can be denied or full. The admitted link still authenticates
+  // this window, and failure to remember it must not abort module startup.
+  try { window.localStorage.setItem(KEY_HELD, fromLink); }
+  catch { /* Keep the key in this module for the current window. */ }
   const clean = new URL(window.location.href);
   clean.searchParams.delete("k");
-  window.history.replaceState(null, "", clean.toString());
+  try { window.history.replaceState(null, "", clean.toString()); }
+  catch { /* A restricted history must not prevent an admitted face opening. */ }
   return fromLink;
 })();
 
@@ -934,9 +941,9 @@ export const stageFile = async (file: File): Promise<string> => {
   if (!r.ok) throw new Error(unwrap(await r.text()));
   return answer<string>(r);
 };
-/** Every ACP agent this person registered (批⑥, `khor agents add`).
-    **khor's own two are not in here** — they are not registrations, and
-    the wizard puts them beside this list rather than inside it. */
+/** ACP launch routes, including defaults and explicit registrations.
+    `registered` preserves user configuration independently of the finite
+    automatic installer inventory; it does not assert a successful handshake. */
 export const agents = () => call<AgentRow[]>("agents");
 /** The ACP registry snapshot khor ships with (`khor agents known`) —
     all 40, not just the ones khor can start. Listing the other 18 is
@@ -1634,8 +1641,6 @@ export const fetchHistoryPage = (id: string, binding: string, requestKey: string
 export const fetchHistoryProjection = (id: string, binding: string, requestKey: string, cursor: string,
   start: number, end: number, scaffold: string | null = null) =>
   call<HistoryProjection>("history_projection", { id, binding, requestKey, cursor, start, end, scaffold });
-export const startHistoryExport = (transfer: string, id: string, binding: string, cursor: string, start: number, end: number) =>
-  call<FileHandoff>("history_export_start", { transfer, id, binding, cursor, start, end });
 
 /** One machine's directory — order, cap and the answered-about path
     all come from the node; `""` asks for that machine's home. */

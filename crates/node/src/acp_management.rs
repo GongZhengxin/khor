@@ -378,12 +378,17 @@ sys.stdin.read()
     fn setup_and_creation_resolve_builtins_without_extension_registrations() {
         let root = crate::testdir::TempTree::fresh("setup-native-routing");
         let node = Node::open(root.path()).unwrap();
-        for (name, shim) in [("codex", "_codexagent"), ("claude", "_cagent")] {
+        for (name, shim, program) in [
+            ("codex", "_codexagent", "KHOR_CODEX"),
+            ("claude", "_cagent", "KHOR_CLAUDE"),
+        ] {
             assert!(node.agents_loaded().unwrap().doc.get(name).is_none());
             let (command, vendor) = node.picked_agent(name).unwrap().launch().unwrap();
             let launch: Value = serde_json::from_str(&command).unwrap();
             assert_eq!(vendor, name);
-            if let Some(spec) = crate::agent_fleet::acp_spec(name) {
+            if std::env::var_os(program).is_none()
+                && let Some(spec) = crate::agent_fleet::acp_spec(name)
+            {
                 // Installed official adapters are now the preferred built-in
                 // route; no user registration is required to discover them.
                 let expected: Value =
@@ -396,6 +401,15 @@ sys.stdin.read()
                     crate::installed_exe().unwrap()
                 );
             }
+            let alias = format!("{name}-acp");
+            let custom = vec!["deliberately-missing".to_owned(), "--acp".to_owned()];
+            node.register_agent(&alias, &custom).unwrap();
+            let crate::Picked::Registered(vendor, spec) = node.picked_agent(name).unwrap() else {
+                panic!("explicit {alias} registration must win");
+            };
+            assert_eq!(vendor, name);
+            assert_eq!(spec.command, custom[0]);
+            assert_eq!(spec.args, custom[1..]);
         }
         let missing = match node.picked_agent("not-registered") {
             Err(error) => error,

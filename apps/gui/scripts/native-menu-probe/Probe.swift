@@ -64,7 +64,16 @@ import WebKit
                (await js(menu,"!!document.querySelector('\(selector)')") as? Bool)==true { return menu }
             await pause(0.05)
         }
-        return menu()
+        // A mounted 1pt placeholder is not a usable menu. Record the state
+        // at the original deadline instead of evaluating against a blank WK.
+        let current=menu()
+        check("visible native overlay ready before deadline",false,[
+            "selector":selector, "height":current?.frame.height ?? 0,
+            "hidden":current?.superview?.isHidden ?? true,
+            "loading":current?.isLoading ?? false,
+            "progress":current?.estimatedProgress ?? 0,
+        ] as [String:Any])
+        return nil
     }
     func run() async {
         await pause(1.0)
@@ -72,7 +81,11 @@ import WebKit
         // Never record a scroll baseline from the initial blank document.
         var documentReady = false
         for _ in 0..<600 {
-            if (await js(site,"window.identity") as? String)=="same-loaded-document" { documentReady = true; break }
+            if (await js(site,"window.identity") as? String)=="same-loaded-document",
+               (await js(source,"document.readyState==='complete' && document.body.textContent.includes('production adapter probe')") as? Bool)==true {
+                documentReady = true
+                break
+            }
             await pause(0.05)
         }
         check("site document ready before baseline",documentReady)

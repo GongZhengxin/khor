@@ -191,6 +191,59 @@ impl LiveKind {
         Ok(positive)
     }
 
+    /// Native evidence may fill a previously empty alias, never overrule an
+    /// explicit unresolved Journal, cleanup barrier or mismatched binding.
+    pub(crate) fn external_recovery_unblocked(&self, native: &Identity) -> Result<bool, String> {
+        for id in super::native_aliases(native) {
+            let directory = self.dir(&id).ok_or("invalid source alias")?;
+            if recovery_attempt::observed_alias_ended(&directory, &id, native)? == Some(false) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn observed_record_ended(
+        &self,
+        native: &Identity,
+        record: &crate::session_content::Observation,
+        require_fresh: bool,
+    ) -> Result<bool, String> {
+        let journal_ended = self.observed_execution_ended(native)?;
+        if record.reference.home != native.home
+            || record.reference.agent != native.agent
+            || record.reference.native_id != native.native_id
+        {
+            return Ok(false);
+        }
+        // Preview and old read-only observations never acquire this opt-in.
+        if !record.adopt_on_open
+            || record.reference.namespace != khor_core::ObservationNamespace::Acp
+            || record.reference.home != self.device
+        {
+            return Ok(journal_ended);
+        }
+        let Some(spec) = record.import_spec.as_ref() else {
+            return Ok(journal_ended);
+        };
+        if crate::session_import::audited_external_source(&native.agent, spec) {
+            let Some(cwd) = record.cwd.as_deref() else {
+                return Ok(false);
+            };
+            Ok(self.external_recovery_unblocked(native)?
+                && crate::session_import::external_recovery_ended(
+                    &self.root,
+                    native,
+                    spec,
+                    std::path::Path::new(cwd),
+                    require_fresh,
+                    journal_ended,
+                )?)
+        } else {
+            Ok(journal_ended)
+        }
+    }
+
     /// Existing CLI convenience: choose one new identity for this explicit
     /// operation, then use exactly the stable admission algorithm below.
     pub(crate) fn prepare_gui_recovery(
@@ -288,7 +341,7 @@ impl LiveKind {
             crate::session_content::journal::JournalReservation::take(&self.root, native.clone())?;
         admission.check_binding(&directory)?;
         if let Some(record) = observed {
-            if !self.observed_execution_ended(&native)? {
+            if !self.observed_record_ended(&native, record, true)? {
                 return Err("observed execution ownership is unknown".into());
             }
             record.persist_recovery(&self.root, &admission)?;
@@ -509,10 +562,15 @@ impl crate::Node {
                         if Some(pinned) != self.agent(&reference.agent)?.as_ref() {
                             return Err("The imported agent launch changed".into());
                         }
-                        Some(
-                            self.import_recovery_metadata(&reference.agent, &reference.native_id)
-                                .ok_or("The imported source catalog is no longer qualified")?,
-                        )
+                        let listed = self
+                            .import_recovery_metadata(&reference.agent, &reference.native_id)
+                            .ok_or("The imported source catalog is no longer qualified")?;
+                        if crate::session_import::audited_external_source(&reference.agent, pinned)
+                            && imported.cwd.as_deref() != Some(listed.cwd.as_str())
+                        {
+                            return Err("The imported source directory changed".into());
+                        }
+                        Some(listed)
                     } else {
                         match agents.seen(&reference.agent) {
                             Some(khor_sync::agents::Answer::Sessions {
@@ -614,27 +672,29 @@ impl crate::Node {
                 agent: record.reference.agent.clone(),
                 native_id: record.reference.native_id.clone(),
             };
-            let ended = self.live.observed_execution_ended(&native)?;
-            let support = self
-                .recovery_launch(&record.title, record.cwd.as_deref(), native.clone(), true)
-                .ok()
-                .and_then(|launch| {
-                    recovery_attempt::matching_support(&directory, &native, &launch.encoded).ok()
-                })
-                .or_else(|| {
-                    record
-                        .adopt_on_open
-                        .then(|| self.import_recovery_support(&native.agent, &native.native_id))
-                        .flatten()
-                })
-                .unwrap_or(RecoverySupport::Unknown);
+            // This read-only offer may expose "check again" from a previous
+            // successful listing. Execution always refreshes before admission.
+            let ended = self.live.observed_record_ended(&native, &record, false)?;
+            let next = recovery_attempt::next_epoch(&directory).ok();
+            // A first import has no launch attempt to match. Its qualified
+            // catalog must work both before and after the user PATH warms.
+            // Later attempts only trust support for the exact launch.
+            let support = if record.adopt_on_open && next == Some(1) {
+                self.import_recovery_support(&native.agent, &native.native_id)
+            } else {
+                self.recovery_launch(&record.title, record.cwd.as_deref(), native.clone(), true)
+                    .ok()
+                    .and_then(|launch| {
+                        recovery_attempt::matching_support(&directory, &native, &launch.encoded)
+                            .ok()
+                    })
+            }
+            .unwrap_or(RecoverySupport::Unknown);
             return Ok(SessionRecovery {
                 id: id.clone(),
                 home,
                 current_run: None,
-                next_attempt_epoch: recovery_attempt::next_epoch(&directory)
-                    .ok()
-                    .map(|epoch| epoch.to_string()),
+                next_attempt_epoch: next.map(|epoch| epoch.to_string()),
                 execution: if ended {
                     Execution::Ended
                 } else {
@@ -790,9 +850,24 @@ impl crate::Node {
                 return Ok(reply);
             }
             let (_, meta) = self.recovery_row(id)?;
+            let observed =
+                crate::session_content::Observation::read(self.root(), id)?.filter(|record| {
+                    record.adopt_on_open
+                        && record.import_spec.as_ref().is_some_and(|spec| {
+                            crate::session_import::audited_external_source(&native.agent, spec)
+                        })
+                });
+            if observed.is_some() {
+                if let Err(reason) = self
+                    .recheck_import_recovery(&native.agent, &native.native_id)
+                    .await
+                {
+                    return Ok(RecoveryResult::Refused { reason });
+                }
+            }
             (
                 self.recovery_launch(&meta.title, meta.place.as_deref(), native, false)?,
-                None,
+                observed,
             )
         } else {
             if expected.is_some() {
@@ -806,13 +881,6 @@ impl crate::Node {
                 agent: record.reference.agent.clone(),
                 native_id: record.reference.native_id.clone(),
             };
-            if !self.live.observed_execution_ended(&native)? {
-                return Ok(RecoveryResult::Unknown {
-                    id: id.clone(),
-                    attempt_epoch: supplied.epoch,
-                    reason: "observed-execution-owner-unknown".into(),
-                });
-            }
             if record.adopt_on_open {
                 if let Err(reason) = self
                     .recheck_import_recovery(&native.agent, &native.native_id)
@@ -820,6 +888,13 @@ impl crate::Node {
                 {
                     return Ok(RecoveryResult::Refused { reason });
                 }
+            }
+            if !self.live.observed_record_ended(&native, &record, true)? {
+                return Ok(RecoveryResult::Unknown {
+                    id: id.clone(),
+                    attempt_epoch: supplied.epoch,
+                    reason: "observed-execution-owner-unknown".into(),
+                });
             }
             (
                 self.recovery_launch(&record.title, record.cwd.as_deref(), native, false)?,

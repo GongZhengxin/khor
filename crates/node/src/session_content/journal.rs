@@ -980,8 +980,23 @@ fn spoken_in(window: &crate::adaptor::transcript_window::TranscriptWindow) -> Op
     khor_core::says_something(&preview).then_some(preview)
 }
 
+/// Live configuration has its own surfaces and does not emit a chat item.
+pub(super) fn is_control_update(notification: &serde_json::Value) -> bool {
+    matches!(
+        notification["update"]["sessionUpdate"].as_str(),
+        Some(
+            "available_commands_update"
+                | "current_mode_update"
+                | "config_option_update"
+                | "session_info_update"
+                | "usage_update"
+        )
+    )
+}
+
 pub(crate) fn parse_record(text: &str) -> Vec<super::ContentEvent> {
     use super::ContentEvent;
+    use agent_client_protocol::schema::v1::{SessionNotification, SessionUpdate};
     let Ok(mut record) = serde_json::from_str::<serde_json::Value>(text) else {
         return vec![ContentEvent::Reference];
     };
@@ -1017,10 +1032,40 @@ pub(crate) fn parse_record(text: &str) -> Vec<super::ContentEvent> {
             let Some(notification) = object.remove("notification") else {
                 return vec![ContentEvent::Reference];
             };
-            if serde_json::from_value::<agent_client_protocol::schema::v1::SessionNotification>(
-                notification.clone(),
-            )
-            .is_err()
+            // session/read can replay its transport cursor as an extension
+            // unknown to the typed SDK. Preserve the raw journal, but never
+            // project the opaque cursor into an assistant message or error.
+            let update = &notification["update"];
+            if update["sessionUpdate"] == "cursor_update" {
+                return if notification["sessionId"]
+                    .as_str()
+                    .is_some_and(|id| !id.is_empty())
+                    && update["cursorId"]
+                        .as_str()
+                        .is_some_and(|id| !id.is_empty() && id.len() <= 16 * 1024)
+                {
+                    vec![ContentEvent::LiveOnlyNotice]
+                } else {
+                    vec![ContentEvent::Reference]
+                };
+            }
+            let Ok(parsed) = serde_json::from_value::<SessionNotification>(notification.clone())
+            else {
+                return vec![ContentEvent::Reference];
+            };
+            // ACP tolerates invalid lists by defaulting to an empty list or
+            // skipping bad entries. Neither proves the original is redundant.
+            let inventory = match &parsed.update {
+                SessionUpdate::AvailableCommandsUpdate(list) => {
+                    Some(("availableCommands", list.available_commands.len()))
+                }
+                SessionUpdate::ConfigOptionUpdate(list) => {
+                    Some(("configOptions", list.config_options.len()))
+                }
+                _ => None,
+            };
+            if let Some((key, count)) = inventory
+                && notification["update"][key].as_array().map(Vec::len) != Some(count)
             {
                 return vec![ContentEvent::Reference];
             }

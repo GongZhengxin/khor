@@ -76,6 +76,33 @@ fn request(binding: &ReadBinding, messages: bool) -> Action {
 }
 
 #[test]
+fn observation_bindings_keep_the_cache_flag_in_its_own_wire_slot() {
+    let base = binding(ObservationNamespace::Acp);
+    for generation in [None, Some("0123456789abcdef0123456789abcdef")] {
+        let journal = base.clone().with_journal_generation(generation).unwrap();
+        let cache = journal.clone().with_observation_cache(true).unwrap();
+        for original in [journal, cache] {
+            let action = Action::Begin {
+                binding: original.clone(),
+                request: "a".repeat(32),
+            };
+            let decoded: Action = decode(&encode(&action).unwrap()).unwrap();
+            decoded.validate().unwrap();
+            let Action::Begin { binding, .. } = decoded else {
+                panic!("expected begin");
+            };
+            assert_eq!(binding, original);
+            let json = original.encode().unwrap();
+            assert_eq!(json.contains("journal_generation"), generation.is_some());
+            assert_eq!(
+                ReadBinding::decode(&json, original.view()).unwrap(),
+                original
+            );
+        }
+    }
+}
+
+#[test]
 fn legacy_window_requests_and_replies_round_trip_with_raw_and_message_clients() {
     let binding = binding(ObservationNamespace::Acp);
     let source = binding.source_id();

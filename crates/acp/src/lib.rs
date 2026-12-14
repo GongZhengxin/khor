@@ -138,14 +138,9 @@ pub struct Facts {
     pub embeds: bool,
     /// The agent can list its own sessions (`sessionCapabilities.list`).
     pub lists: bool,
-    /// The agent said it needs somebody to log in before a session can
-    /// open — carried from the handshake rather than discovered by
-    /// failing, so a face can say so before the first turn instead of
-    /// after it.
-    ///
-    /// Not the same fact as [`Refusal::Login`]: that one is a session
-    /// that was actually refused, this one is the agent advertising
-    /// that it has ways to log in at all.
+    /// Compatibility field on opened sessions. Login methods remain in
+    /// `protocol`. An opening rejected for authentication returns
+    /// [`Refusal::Login`] instead of publishing session facts.
     pub needs_login: bool,
 }
 
@@ -353,6 +348,13 @@ pub enum OpenedBy {
     New,
     Load,
     Resume,
+}
+
+/// Whether the caller needs the provider to replay an existing conversation.
+/// Neither variant permits a replacement session if reopening fails.
+pub enum Reopen {
+    Replay(String),
+    Continue(String),
 }
 
 /// A live conversation with one agent process.
@@ -685,11 +687,11 @@ fn steering_support(protocol: &serde_json::Value) -> bool {
 /// traffic then arrives on the returned receiver until [`Event::Closed`].
 /// Dropping the [`Handle`] closes everything, agent process included.
 pub async fn start(command: &str, cwd: PathBuf) -> Result<(Handle, EventReceiver), Refusal> {
-    start_with(command, cwd, None).await
+    start_with(command, cwd, None, Environment::default()).await
 }
 
 /// [`start`], but the session is an existing one the agent resumes
-/// (`session/load` instead of `session/new`) — the takeover path (批C).
+/// via `session/load` when supported, or `session/resume` without a replay.
 /// The load's replayed updates arrive as [`Event::Note`]s before
 /// [`Event::Ready`]; a caller with nobody attached yet simply drops
 /// them. Later views read the canonical capture rather than reloading the agent.
@@ -698,15 +700,23 @@ pub async fn start_resume(
     cwd: PathBuf,
     session: &str,
 ) -> Result<(Handle, EventReceiver), Refusal> {
-    start_with(command, cwd, Some(session.to_owned())).await
+    start_with(
+        command,
+        cwd,
+        Some(Reopen::Replay(session.to_owned())),
+        Environment::default(),
+    )
+    .await
 }
 
 async fn start_with(
     command: &str,
     cwd: PathBuf,
-    resume: Option<String>,
+    resume: Option<Reopen>,
+    environment: Environment,
 ) -> Result<(Handle, EventReceiver), Refusal> {
-    start_configured(command, cwd, resume, Environment::default()).await
+    let agent = AcpAgent::from_str(command).map_err(|e| Refusal::Wont(e.to_string()))?;
+    start_transport(agent, None, cwd, resume, environment).await
 }
 
 /// One session an agent says it has, in khor's own words.
@@ -866,8 +876,7 @@ pub async fn start_configured(
     resume: Option<String>,
     environment: Environment,
 ) -> Result<(Handle, EventReceiver), Refusal> {
-    let agent = AcpAgent::from_str(command).map_err(|e| Refusal::Wont(e.to_string()))?;
-    start_transport(agent, None, cwd, resume, environment).await
+    start_with(command, cwd, resume.map(Reopen::Continue), environment).await
 }
 
 /// Connect through caller-owned streams without giving the SDK ownership of the child.
@@ -884,7 +893,7 @@ pub async fn start_configured_on(
         transport,
         lifecycle,
         cwd,
-        resume,
+        resume.map(Reopen::Continue),
         environment,
         InitializeFacts::default(),
     )
@@ -897,7 +906,7 @@ pub async fn start_configured_on_with_facts(
     transport: impl agent_client_protocol::ConnectTo<Client>,
     lifecycle: TransportLifecycle,
     cwd: PathBuf,
-    resume: Option<String>,
+    resume: Option<Reopen>,
     environment: Environment,
     initialization: InitializeFacts,
 ) -> Result<(Handle, EventReceiver), Refusal> {
@@ -942,7 +951,7 @@ async fn start_transport(
     agent: impl agent_client_protocol::ConnectTo<Client>,
     lifecycle: Option<TransportLifecycle>,
     cwd: PathBuf,
-    resume: Option<String>,
+    resume: Option<Reopen>,
     environment: Environment,
 ) -> Result<(Handle, EventReceiver), Refusal> {
     start_transport_with_facts(
@@ -960,7 +969,7 @@ async fn start_transport_with_facts(
     agent: impl agent_client_protocol::ConnectTo<Client>,
     lifecycle: Option<TransportLifecycle>,
     cwd: PathBuf,
-    resume: Option<String>,
+    resume: Option<Reopen>,
     environment: Environment,
     initialization: InitializeFacts,
 ) -> Result<(Handle, EventReceiver), Refusal> {
@@ -1193,7 +1202,7 @@ fn client_capabilities() -> ClientCapabilities {
 /// exactly the distinction this exists to keep.
 async fn open_one(
     connection: &ConnectionTo<Agent>,
-    resume: Option<String>,
+    resume: Option<Reopen>,
     cwd: PathBuf,
     environment: Environment,
     initialization: &InitializeFacts,
@@ -1258,7 +1267,6 @@ async fn open_one(
         caps.prompt_capabilities.embedded_context,
         caps.session_capabilities.list.is_some(),
     );
-    let needs_login = !hello.auth_methods.is_empty();
     let facts = Facts {
         protocol,
         replays,
@@ -1266,13 +1274,7 @@ async fn open_one(
         images,
         embeds,
         lists,
-        // **Advertising a way in means there is a door.** An agent with
-        // no auth methods at all cannot be asking anyone to log in;
-        // one that lists them is telling a client to expect it. Read as
-        // a boolean rather than carried whole because khor cannot walk
-        // anybody through a vendor's login anyway — what a face can do
-        // with this is say why nothing opened, which needs one bit.
-        needs_login,
+        needs_login: false,
     };
     if let Some(source) = environment.fork_from.as_ref() {
         if resume.is_some()
@@ -1314,9 +1316,12 @@ async fn open_one(
     // (a face could see the mode a session was in, and had no way to
     // put it in another).
     let (session, settings, opened_by) = match resume {
-        Some(sid) => {
-            let sid = SessionId::new(sid);
-            if caps.session_capabilities.resume.is_some() {
+        Some(request) => {
+            let (sid, replay) = match request {
+                Reopen::Replay(id) => (SessionId::new(id), true),
+                Reopen::Continue(id) => (SessionId::new(id), false),
+            };
+            if caps.session_capabilities.resume.is_some() && !(replay && caps.load_session) {
                 let mut request = ResumeSessionRequest::new(sid.clone(), cwd.clone());
                 request.mcp_servers = environment.mcp_servers;
                 request.additional_directories = environment.additional_directories;

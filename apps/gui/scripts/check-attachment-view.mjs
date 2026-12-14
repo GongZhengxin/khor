@@ -33,6 +33,22 @@ test('dispose before begin sends no request or socket open',async()=>{
   await assert.rejects(v.open(async()=>calls.push('socket')),/closed/);
   assert.deepEqual(calls,[]);
 });
+test('waiting for a visible terminal frame does not age a pending lease',async()=>{
+  const calls=[];
+  let now=0;
+  const view=attachmentView('s','terminal',{
+    begin:async()=>{calls.push('begin');return String(now)},
+    leave:async(_id,_kind,key)=>calls.push(['leave',key]),
+  });
+  // A background WKWebView can suspend the initial fit beyond the 30s
+  // pending lifetime. The first actual open must still claim a fresh lease.
+  await flush();
+  now=60_000;
+  assert.deepEqual(calls,[]);
+  await view.open(async key=>{assert.equal(key,String(now));calls.push('open')});
+  await view.dispose();
+  assert.deepEqual(calls,['begin','open',['leave','60000']]);
+});
 test('late Begin ACK is released once and never opens a socket',async()=>{
   const begin=deferred(),calls=[];
   const v=attachmentView('s','terminal',{begin:()=>begin.promise,leave:async(...args)=>calls.push(args)});

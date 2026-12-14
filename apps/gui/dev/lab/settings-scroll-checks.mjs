@@ -96,8 +96,9 @@ export async function checkSettingsScroll(browser,{port,report,width=1280,engine
     await page.locator('[data-settings-toolbar] [data-key-row-add]:visible').click();
     await page.locator('[data-key-entry-editor]').waitFor();
     evidence.editor=await inspect();checkGeometry(evidence.editor);
-    await page.locator('[data-more-back]:visible').click();await page.locator('[data-key-row-list]').waitFor();
-    await page.locator('[data-more-back]:visible').click();await page.locator('[data-setting-row-name=term-key-row]').waitFor();
+    const back=page.getByRole('button').and(page.locator('[data-more-back]'));
+    await back.click();await page.locator('[data-key-row-list]').waitFor();
+    await back.click();await page.locator('[data-setting-row-name=term-key-row]').waitFor();
     evidence.returned=await inspect();checkGeometry(evidence.returned);
     assert.equal(evidence.returned.scrollTop,0);
     assert.equal(evidence.returned.headerHeight>0,mobile,'Removing a nested header also removes its reserved depth');

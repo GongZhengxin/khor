@@ -5,6 +5,16 @@ set -euo pipefail
 printf '%s\n' 'APT::Update::Error-Mode "any";' |
     sudo tee /etc/apt/apt.conf.d/99-khor-browser-index >/dev/null
 
+# Playwright and the fonts use the Ubuntu archives only. A hosted runner
+# also carries unrelated vendor feeds (e.g. Microsoft) which can return
+# HTTP 403. Keep strict index checks for every archive we actually use.
+if [[ ${GITHUB_ACTIONS:-} == true && -s /etc/apt/sources.list.d/ubuntu.sources ]]; then
+    trap 'sudo rm -f /etc/apt/apt.conf.d/99-khor-browser-sources' EXIT
+    printf '%s\n' 'Dir::Etc::sourcelist "/etc/apt/sources.list.d/ubuntu.sources";' \
+        'Dir::Etc::sourceparts "-";' |
+        sudo tee /etc/apt/apt.conf.d/99-khor-browser-sources >/dev/null
+fi
+
 install_browsers() {
     local archive=$1
     shift

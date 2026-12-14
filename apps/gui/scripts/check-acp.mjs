@@ -1,4 +1,5 @@
 import {routeCanonicalChat} from './fixtures/canonical-chat-routes.mjs';
+import {authenticationRetryFixture,checkAuthenticationRetry} from './fixtures/authentication-retry.mjs';
 // The ACP-surface gate: what the conversation face draws from the
 // *protocol's* frames, as opposed to from its own text.
 //
@@ -40,7 +41,7 @@ import {routeCanonicalChat} from './fixtures/canonical-chat-routes.mjs';
 //      dividing the wrong way holds the right two numbers and prints
 //      313%, which is a bug no assertion on the numbers can see.
 //   7. session metadata never becomes a duplicated heading in the transcript.
-//   8. handshake facts reach the face: login explains an empty composer,
+//   8. an open session with login options accepts its first message,
 //      while NoLoad does not deny independently captured canonical content.
 //   9. a `plan` reaches the screen in order, and a finished step reads
 //      differently from the one being worked. **claude sends no plan
@@ -66,7 +67,7 @@ import {routeCanonicalChat} from './fixtures/canonical-chat-routes.mjs';
 //      opened and the diff and the output are read back — a title that
 //      claims to open is not the same as one that does.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { createServer } from "vite";
 import { fileURLToPath } from "node:url";
 
 import { chromium } from "playwright-core";
@@ -263,7 +264,7 @@ const probe = () => {
   // The positive control for claim 0: something this fixture certainly
   // paints, found by a different selector than the one under test.
   const paragraphs = document.querySelectorAll("[data-chat-column] p").length;
-  const factsLine = document.querySelector("[data-chat-facts]");
+  const transcript = document.querySelector("[data-chat-column]");
   const planEls = [...document.querySelectorAll("[data-plan-entry]")];
   const planRows = planEls.map((el) => {
     const title=el.querySelector('[data-slot="trace-title"]');
@@ -279,7 +280,7 @@ const probe = () => {
   const hasInput = !!document.querySelector("[data-chat-input]");
   return {
     lines, failedToken, paragraphs,
-    facts: factsLine ? (factsLine.textContent ?? "").trim() : null,
+    transcript: transcript?.innerText.trim() ?? null,
     plan: planRows, pendingFiles, hasInput,
     mode: modeEl ? (modeEl.textContent ?? "").trim() : null,
     title: title ? (title.textContent ?? "").trim() : null,
@@ -313,21 +314,12 @@ const inkDistance=(a,b)=>{
   const left=lab(a),right=lab(b);return left&&right?Math.hypot(...left.map((value,index)=>value-right[index])):null;
 };
 
+async function checkConversations() {
 let vite = null;
 let browser = null;
 try {
-  vite = spawn("npx", ["vite", "--port", String(PORT), "--strictPort"], {
-    cwd: gui, stdio: ["ignore", "pipe", "pipe"],
-  });
-  let gone = null;
-  vite.on("exit", (code) => (gone = `vite exited with ${code} — is ${PORT} already taken?`));
-  let ready = false;
-  vite.stdout.on("data", (d) => (ready ||= String(d).includes(`:${PORT}`)));
-  for (let i = 0; i < 150 && !ready; i++) {
-    if (gone) throw new Error(gone);
-    await wait(100);
-  }
-  if (!ready) throw new Error(`vite never came up on ${PORT}`);
+  vite = await createServer({root: gui, server: {port: PORT, strictPort: true, hmr: false}});
+  await vite.listen();
 
   browser = await chromium.launch({ channel: "chrome", headless: true, args: ["--no-proxy-server"] });
 
@@ -398,10 +390,10 @@ try {
     };
   };
 
-  const look = async ({ scheme, motion, frames: override, paste = false, openTools = false, send = false }) => {
+  const look = async ({ scheme, motion, frames: override, paste = false, openTools = false, send = false, startup = false, authentication = false, readiness = false, width = WIDE }) => {
     const feed = override ?? frames;
     const ctx = await browser.newContext({
-      viewport: { width: WIDE, height: 900 },
+      viewport: { width, height: 900 },
       colorScheme: scheme,
       reducedMotion: motion,
       deviceScaleFactor: 1,
@@ -432,15 +424,23 @@ try {
     // frame carrying the file are different facts, and the first is
     // satisfied by a send path that drops the second.
     const sent = [];
+    const auth=authentication?authenticationRetryFixture('gui/acp-gate'):null;
+    if(auth)await page.route("**/chat_control", async route => {
+      const args=route.request().postDataJSON();
+      assert.equal(args.lease,admittedLease,'authentication uses the actual claimed attachment');
+      await route.fulfill({contentType:'application/json',body:JSON.stringify(auth.control(args))});
+    });
     await page.route("**/chat_say", (r) => {
       try {
         sent.push(JSON.parse(r.request().postData() ?? "{}"));
       } catch {
         sent.push(null);
       }
+      if(auth)auth.say(sent.at(-1));
       r.fulfill({ contentType: "application/json", body: "null" });
     });
     let served = false, admittedLease;
+    const lateFrames=[];
     const uploads = [];
     await page.route(/\/chat_put\?/, async route => {
       const query = new URL(route.request().url()).searchParams;
@@ -455,6 +455,8 @@ try {
       uploads.push({name, path, bytes: bytes.length});
     });
     await routeCanonicalChat(page, {ids: ['gui/acp-gate'], onOpen: (_id, lease) => {admittedLease = lease;}, takeFrames: () => {
+      if(auth)return auth.takeFrames();
+      if(lateFrames.length)return lateFrames.splice(0);
       if (served) return [];served = true;return feed;
     }});
     await page.goto(`http://localhost:${PORT}/?bridge=${PORT}`, { waitUntil: "load" });
@@ -499,7 +501,9 @@ try {
       assert.equal(uploads.length,0,'Files stay in the draft until Send');
       await stack.click();
     }
-    const controls = await inspectControls(page);
+    // Opening settings would disturb the very first view of the conversation.
+    if (startup) await page.locator('[data-chat-column]').first().waitFor();
+    const controls = startup ? {} : await inspectControls(page);
     const out = {...await page.evaluate(probe), ...controls};
     if (paste && !send) {
       assert(await page.locator('[data-chat-send]').isDisabled(),'A draft waits for the agent handshake before sending');
@@ -508,46 +512,62 @@ try {
       assert.equal(uploads.length,0);
     }
     if (send) {
-      await page.locator("[data-chat-input]").fill("看看这个");
-      await page.locator("[data-chat-send]").click();
-      await wait(500);
+      await page.locator("[data-chat-input]:not([inert], [inert] *)").fill("看看这个");
+      await Promise.all([
+        page.waitForResponse("**/chat_say"),
+        page.locator("[data-chat-send]:not([inert], [inert] *)").click(),
+      ]);
     }
+    if(readiness){
+      const input=page.locator('[data-chat-input]:not([inert], [inert] *)');
+      const draft='  接管尚未就绪时保留首条草稿  ';
+      await input.fill(draft);assert(await page.locator('[data-chat-send]:not([inert], [inert] *)').isDisabled());
+      await input.press('Enter');
+      assert.equal(await input.inputValue(),draft,'unready Enter preserves exact text and whitespace');
+      assert.equal(sent.length,0,'unready Enter never writes a message');
+      assert.equal((await page.locator('[data-chat-scroll]:visible').innerText()).includes(draft.trim()),false,'blocked intent is not painted as sent');
+      lateFrames.push({kind:'agent',name:'reg',replays:true,images:false,embeds:false,lists:false,needs_login:false});
+      await page.waitForFunction(()=>[...document.querySelectorAll('[data-chat-send]')].some(button=>!button.closest('[inert]')&&!button.disabled));
+      assert.equal(await input.inputValue(),draft,'handshake does not clear the pending draft');
+      assert.equal(sent.length,0,'readiness never replays the blocked Enter automatically');
+      await Promise.all([page.waitForResponse('**/chat_say'),input.press('Enter')]);
+      assert.equal(sent.length,1,'another explicit Enter sends exactly once');assert.equal(sent[0].text,draft.trim());assert.equal(sent[0].id,'gui/acp-gate');
+    }
+    const authenticated=auth?await checkAuthenticationRetry(page,auth):null;
     await ctx.close();
-    return { ...out, errs, scheme, motion, sent, uploads };
+    return { ...out, errs, scheme, motion, sent, uploads, authenticated };
   };
 
   const WANT = ["completed", "failed", "in_progress"];
 
-  // ── batch 3: the handshake's facts reach the face ────────────────
-  //
-  // A separate fixture rather than more frames on the one above,
-  // because the claim is about an **empty** conversation: the line only
-  // exists while there is nothing to explain it away, and adding it to
-  // a painted conversation would assert the opposite of the rule.
-  for (const [label, agentFrame, want] of [
-    ["NoLoad canonical source", { kind: "agent", name: "reg", replays: false, images: false, embeds: false, lists: false, needs_login: false }, null],
-    ["needs a login", { kind: "agent", name: "reg", replays: true, images: false, embeds: false, lists: false, needs_login: true }, words.chat_needs_login],
-    ["ordinary agent", { kind: "agent", name: "reg", replays: true, images: false, embeds: false, lists: false, needs_login: false }, null],
+  // A live host has already opened its session. Older hosts set needs_login
+  // whenever a login method exists, including when the session is usable.
+  for (const [label, legacy, replays] of [
+    ["NoLoad canonical source", false, false],
+    ["older host with login options", true, true],
+    ["ordinary agent", false, true],
   ]) {
-    const m = await look({ scheme: "dark", motion: "no-preference", frames: [agentFrame, ...(agentFrame.replays ? [] : [{kind: "note", update: {update: {sessionUpdate: "agent_message_chunk", content: {type: "text", text: "Captured NoLoad history"}}}}])] });
-    if (m.errs.length) fail(`facts/${label}: the page threw — ${m.errs[0]}`);
-    if (!agentFrame.replays && !m.text.includes("Captured NoLoad history")) fail("NoLoad: the canonical body is missing");
-    // Empty ordinary/login fixtures still require the real column. The
-    // NoLoad fixture additionally requires its positive canonical body.
-    if (!m.column) {
-      fail(`facts/${label}: probe dead — the conversation face never painted`);
-      continue;
-    }
-    if (want === null) {
-      if (m.facts !== null) {
-        fail(`facts/${label}: an agent with nothing to explain drew ${JSON.stringify(m.facts)}`);
-      }
-    } else if (!m.facts || !m.facts.includes(want)) {
-      fail(`facts/${label}: wanted a line containing ${want}, got ${JSON.stringify(m.facts)}`);
-    } else {
-      console.log(`facts · ${label}: ${m.facts}`);
-    }
+    const frames = [{ kind: "agent", name: "reg", replays, images: false, embeds: false, lists: false, needs_login: legacy }];
+    if (legacy) frames.push({kind:"capabilities", capabilities:{authMethods:[{type:"agent",id:"login",name:"Sign in"}]}});
+    if (!replays) frames.push({kind:"note",update:{update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:"Captured NoLoad history"}}}});
+    const m = await look({ scheme: "dark", motion: "no-preference", frames, send: legacy, startup: true });
+    assert.deepEqual(m.errs, [], label);
+    assert(m.column && m.input, label);
+    if (!replays) assert(m.text.includes("Captured NoLoad history"), label);
+    else assert.equal(m.transcript, "", label);
+    assert(!m.text.includes(words.chat_needs_login) && !m.text.includes(words.chat_empty), label);
+    if (legacy) assert.deepEqual(m.sent.map(body => body?.text), ["看看这个"], "send the first message exactly once");
   }
+
+  for(const width of [WIDE,390]) {
+    const waiting=await look({scheme:"dark",motion:"reduce",frames:[],startup:true,readiness:true,width});
+    assert.deepEqual(waiting.errs,[]);
+    const result=await look({scheme:"dark",motion:"reduce",frames:[],startup:true,authentication:true,width});
+    assert.deepEqual(result.errs,[]);assert.equal(result.authenticated.attempts,2);assert.equal(result.authenticated.sends,1);
+    assert.equal(result.authenticated.session,'gui/acp-gate');
+  }
+  console.log("PASS empty conversation, legacy login options, explicit auth refusal with retained draft, sign-in retry and same-session canonical send");
+  if (process.argv.includes("--startup-only")) return;
 
   // ── the mode marker ──────────────────────────────────────────────
   //
@@ -1446,9 +1466,12 @@ try {
   }
 } finally {
   if (browser) await browser.close();
-  if (vite) vite.kill("SIGTERM");
+  await vite?.close();
+}
 }
 
-if (!process.exitCode) {
+await checkConversations();
+
+if (!process.exitCode && !process.argv.includes("--startup-only")) {
   console.log("acp gate: the protocol's states reach the screen as states");
 }

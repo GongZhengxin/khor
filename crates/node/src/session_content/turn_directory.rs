@@ -90,6 +90,9 @@ struct Checkpoint {
     context: String,
     limited: Option<u64>,
 }
+// V6 also identifies oversized control records that have no visible body.
+const ACTIVITY_VERSION: i64 = 6;
+
 fn checkpoint(
     conn: &Connection,
     file: &mut File,
@@ -97,14 +100,14 @@ fn checkpoint(
 ) -> Result<Option<Checkpoint>> {
     if conn
         .query_row(
-            "SELECT version FROM activity_version WHERE version=5",
-            [],
+            "SELECT version FROM activity_version WHERE version=?1",
+            [ACTIVITY_VERSION],
             |r| r.get::<_, i64>(0),
         )
         .optional()
         .ok()
         .flatten()
-        != Some(5)
+        != Some(ACTIVITY_VERSION)
     {
         return Ok(None);
     }
@@ -380,7 +383,10 @@ fn build(
                 limited
             ],
         )?;
-        tx.execute("INSERT OR IGNORE INTO activity_version VALUES(5)", [])?;
+        tx.execute(
+            "INSERT OR IGNORE INTO activity_version VALUES(?1)",
+            [ACTIVITY_VERSION],
+        )?;
         tx.commit()?;
         if observed >= target {
             return Ok(());

@@ -25,7 +25,12 @@ def main():
         filters.extend(["live::tests::windows_close", "win_process::tests",
                         "commands::tests::history_is_searched_by_words_directory_and_failure"])
     # Keep native transcript and file-lock coverage on the same desktop matrix.
-    filters.extend(["adaptor::codex", "host::agent_draft::tests"])
+    filters.extend(["adaptor::codex", "host::agent_draft::tests",
+                    "agent_fleet::", "files::tests", "session_import::stored::"])
+    # A listed terminal owns its agent history even when the shell has a
+    # different Khor ID. Preserve this check alongside the cold-store cases.
+    filters.extend(["live::tests::a_hosted_codex_row_learns_its_rollout_from_the_pid_under_its_host",
+                    "live::tests::a_khor_terminal_wears_the_agent_inside_it_and_ends_only_with_its_shell"])
     target = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--format-version", "1", "--no-deps"], text=True
     ))["target_directory"]

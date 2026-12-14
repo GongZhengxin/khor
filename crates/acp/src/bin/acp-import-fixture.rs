@@ -23,16 +23,30 @@ fn main() {
             .unwrap();
         writeln!(log, "{}", request).unwrap();
         let result = match method {
+            "initialize" if mode == "missing-adapter" => return,
+            "initialize" if mode == "catalog-login" => {
+                println!(
+                    "{}",
+                    json!({"jsonrpc":"2.0","id":request["id"],
+                    "error":{"code":-32000,"message":"Sign in before discovering sessions"}})
+                );
+                std::io::stdout().flush().unwrap();
+                continue;
+            }
+            "session/list" if mode == "catalog-disconnect" => return,
             "initialize" => {
                 let mut caps =
                     json!({"loadSession":true,"sessionCapabilities":{"list":{},"resume":{}}});
+                if mode == "recovery-resume" {
+                    caps["loadSession"] = json!(false);
+                }
                 if mode != "no-archive" {
                     caps["sessionCapabilities"]["archive"] = json!({});
                 }
                 if mode != "no-fork" {
                     caps["sessionCapabilities"]["fork"] = json!({});
                 }
-                if mode == "config-load" {
+                if mode == "config-load" || mode == "recovery-load" {
                     caps["sessionCapabilities"]
                         .as_object_mut()
                         .unwrap()
@@ -109,6 +123,29 @@ fn main() {
                 } else {
                     json!({"sessions":[{"sessionId":"original-a","cwd":directory,"title":"same title"},{"sessionId":"original-b","cwd":directory,"title":"same title"}]})
                 }
+            }
+            "session/load" | "session/resume" if mode.starts_with("recovery-") => {
+                // Each connection is a real child. The test changes only the
+                // synthetic vendor's state between attempts, never Khor state.
+                let fault = std::fs::read_to_string(directory.join("fault")).unwrap_or_default();
+                if fault == "disconnect" {
+                    return;
+                }
+                if !fault.is_empty() {
+                    println!(
+                        "{}",
+                        json!({"jsonrpc":"2.0","id":request["id"],"error":{
+                            "code":if fault=="login" {-32000}else{-32603},
+                            "message":format!("fixture recovery {fault}")
+                        }})
+                    );
+                    std::io::stdout().flush().unwrap();
+                    continue;
+                }
+                configuration(mode, request["params"]["sessionId"].clone())
+            }
+            "session/new" if mode.starts_with("recovery-") => {
+                panic!("A failed recovery must never create a replacement session");
             }
             "session/new" | "session/load" | "session/resume" => configuration(
                 mode,

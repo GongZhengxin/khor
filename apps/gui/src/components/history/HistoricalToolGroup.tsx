@@ -5,7 +5,6 @@ import type {HistoryTool} from '@/gen/bindings/HistoryTool';
 import type {HistoryEntry} from '@/gen/bindings/HistoryEntry';
 import type {HistoryPage} from '@/gen/bindings/HistoryPage';
 import type {ToolPosition} from '@/gen/bindings/ToolPosition';
-import type {HistoryExportControl} from '@/hooks/use-history-export';
 import {historyApi} from '@/lib/history-api';
 import {historyReader,type HistoryReaderState} from '@/lib/history-reader';
 import {historyEntries} from '@/lib/history-window';
@@ -20,7 +19,7 @@ import {Button} from '@/components/ui/button';
 import {gui} from '@/gen/catalog';
 
 type DirectoryEntry=HistoryEntry&{directoryTool:HistoryTool};
-function ToolDirectory({id,binding,descriptor,contiguous,onOpenFile,openTools,exporter,active=false,mediaOnly=false,existing=[]}:{mediaOnly?:boolean;existing?:readonly AcpResource[];active?:boolean;id:string;binding:string;descriptor:HistoryTool;contiguous:boolean;onOpenFile:(path:string)=>void;openTools:ReadonlySet<string>;exporter?:HistoryExportControl}){
+function ToolDirectory({id,binding,descriptor,contiguous,onOpenFile,openTools,active=false,mediaOnly=false,existing=[]}:{mediaOnly?:boolean;existing?:readonly AcpResource[];active?:boolean;id:string;binding:string;descriptor:HistoryTool;contiguous:boolean;onOpenFile:(path:string)=>void;openTools:ReadonlySet<string>}){
  const visible=useHistoryForeground();
  const host=useRef<HTMLDivElement|null>(null),root=useRef<HTMLElement|null>(null),reader=useRef<ReturnType<typeof historyReader>|null>(null),readingLatest=useRef(false);
  const [state,setState]=useState<HistoryReaderState|null>(null),[near,setNear]=useState(true);
@@ -50,17 +49,17 @@ function ToolDirectory({id,binding,descriptor,contiguous,onOpenFile,openTools,ex
  return <div ref={node=>{host.current=node;root.current=node?.closest<HTMLElement>('[data-chat-scroll]')??null;}} data-history-tool-directory>
   {!state?.loaded&&!state?.error&&<p role="status" className="text-caption text-muted-foreground">{gui.history_loading}</p>}
   {!!state?.error&&<p role="status" className="text-caption text-muted-foreground">{gui.history_read_failed}<Button size="sm" variant="ghost" onClick={()=>{void reader.current?.retry()}}>{gui.region_retry}</Button></p>}
-  <VirtualRows items={entries} rows={rows}>{entry=>{const tool=summaryTool(entry.directoryTool),key=entry.key;return mediaOnly?<HistoricalToolMedia key={key} id={id} binding={binding} tool={tool} onOpenFile={onOpenFile} existing={existing}/>:<HistoricalTool key={key} id={id} binding={binding} tool={tool} active={active} open={opened.has(key)||opened.has(tool.id)} onOpenChange={shown=>setOpened(previous=>{const next=new Set(previous);next.delete(tool.id);if(shown)next.add(key);else next.delete(key);return next})} onOpenFile={onOpenFile} exporter={exporter}/>;}}</VirtualRows>
+  <VirtualRows items={entries} rows={rows}>{entry=>{const tool=summaryTool(entry.directoryTool),key=entry.key;return mediaOnly?<HistoricalToolMedia key={key} id={id} binding={binding} tool={tool} onOpenFile={onOpenFile} existing={existing}/>:<HistoricalTool key={key} id={id} binding={binding} tool={tool} active={active} open={opened.has(key)||opened.has(tool.id)} onOpenChange={shown=>setOpened(previous=>{const next=new Set(previous);next.delete(tool.id);if(shown)next.add(key);else next.delete(key);return next})} onOpenFile={onOpenFile}/>;}}</VirtualRows>
   {waiting&&<p role="status" className="text-caption text-muted-foreground">{gui.history_loading}</p>}
  </div>;
 }
-export function HistoricalToolGroup({id,binding,tools,contiguous=false,open,onOpenChange,onOpenFile,openTools,children,exporter,active=false,complete=false}:{
- complete?:boolean;active?:boolean;id:string;binding:string;tools:readonly AcpTool[];contiguous?:boolean;open:boolean;onOpenChange:(open:boolean)=>void;onOpenFile:(path:string)=>void;openTools:ReadonlySet<string>;children:ReactNode;exporter?:HistoryExportControl;
+export function HistoricalToolGroup({id,binding,tools,contiguous=false,open,onOpenChange,onOpenFile,openTools,children,active=false,complete=false}:{
+ complete?:boolean;active?:boolean;id:string;binding:string;tools:readonly AcpTool[];contiguous?:boolean;open:boolean;onOpenChange:(open:boolean)=>void;onOpenFile:(path:string)=>void;openTools:ReadonlySet<string>;children:ReactNode;
 }){
  const descriptor=historicalToolGroup(tools,contiguous),group=descriptor&&(contiguous?descriptor.summary.span:descriptor.summary.group);
  const preview=group?.latest?{...group.latest,raw:null,out:null,diff:null,where:[]}:complete?tools.at(-1):undefined;
  return <AgentActivityDisclosure kind="tools" archived count={group?.count??(complete?new Set(tools.map(tool=>tool.id)).size:undefined)} latest={preview} active={active&&!group?.closed} open={open} onOpenChange={onOpenChange}>
-  {open&&(descriptor?<ToolDirectory id={id} binding={binding} descriptor={descriptor} contiguous={contiguous} onOpenFile={onOpenFile} openTools={openTools} exporter={exporter} active={active&&!group?.closed}/>:children)}
+  {open&&(descriptor?<ToolDirectory id={id} binding={binding} descriptor={descriptor} contiguous={contiguous} onOpenFile={onOpenFile} openTools={openTools} active={active&&!group?.closed}/>:children)}
  </AgentActivityDisclosure>;
 }
 

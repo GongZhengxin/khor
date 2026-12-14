@@ -199,7 +199,7 @@ async fn startup_frame_pressure_is_bounded_and_cancellation_retires_the_actual_a
             agent.with_ingress_budget(budget),
             None,
             fixture.root.clone(),
-            Some("pressure-owned-session".into()),
+            Some(Reopen::Replay("pressure-owned-session".into())),
             Environment::default(),
         ),
     ));

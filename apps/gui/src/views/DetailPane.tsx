@@ -307,6 +307,13 @@ const terminalSeat = (row: SessionRow, generation = 0): KeptTerminal => ({
   home: row.execution_home, generation, retired: false, recovery: null,
 });
 
+// The host can lose control one poll before it reports its exit. The tab
+// survives that gap, but the old pane's cleanup clears its mounted owner.
+// Only a still-mounted terminal can retain its screen after exit.
+function retainedScreen(tab: KeptTerminal, row: SessionRow) {
+  return row.dead && tab.recovery !== null && !tab.retired && tab.home === row.execution_home;
+}
+
 export function DetailPane({
   row,
   narrow,
@@ -406,10 +413,11 @@ export function DetailPane({
   }, [openIds]);
   const keptHere = (openIds ? kept : kept.filter((t) => t.id === row?.id)).filter(tab => {
     const current = row?.id === tab.id ? row : sessions?.find(item => item.id === tab.id);
-    return !current || isTerminal(current) || (current.dead && !tab.retired && tab.home === current.execution_home) || (tab.recovery !== null && !tab.recovery.idle());
+    if (!current) return tab.recovery !== null;
+    return isTerminal(current) || retainedScreen(tab, current) || (tab.recovery !== null && !tab.recovery.idle());
   });
   const waitingForSeat = row !== null && isTerminal(row) && keptHere.some(t => t.id === row.id && (t.retired || t.home !== row.execution_home));
-  const terminalShown = row !== null && !waitingForSeat && (isTerminal(row) || (row.dead && keptHere.some((t) => t.id === row.id && !t.retired && t.home === row.execution_home)));
+  const terminalShown = row !== null && !waitingForSeat && (isTerminal(row) || keptHere.some(t => t.id === row.id && retainedScreen(t, row)));
   useEffect(() => {
     if (!terminalRejoin) return;
     if (!active || row?.id !== terminalRejoin.id || row.execution_home !== terminalRejoin.home || !terminalShown) { setTerminalRejoin(null); return; }

@@ -8,14 +8,15 @@ import {SessionLinkScope} from "@/views/SessionLinkScope";
 import {SessionContentColumn} from "@/views/SessionContentColumn";
 import {SessionContentSeat,useSessionContentDock} from "@/hooks/use-session-content-dock";
 import { NotificationBanners } from "@/views/NotificationBanners";
-import { clearNotifications, receiveNotifications, sessionNotificationsEnabled, useNotifications } from "@/lib/notifications";
+import { clearNotifications, dismissNotification, receiveNotifications, sessionNotificationsEnabled, useNotifications } from "@/lib/notifications";
 import { notificationPresence, type NotificationBanner, type NotificationPresence } from "@/lib/notification-banners";
 import {SessionHeader} from '@/components/SessionHeader';
-import {syncSessionDrafts} from '@/hooks/use-session-draft';
 import {retainCancelledChatDrafts} from '@/lib/chat-drafts';
 import { useSessionAttention } from "@/hooks/use-session-attention";
 import { useWindowFocus } from "@/hooks/use-window-focus";
 import { useSessionReads } from "@/hooks/use-session-reads";
+import { useShellReadings } from "@/hooks/use-shell-readings";
+import { useShellNavigation } from "@/hooks/use-shell-navigation";
 import { sessionCwdOnScreen, workspaceCwd, followsSessionCwd } from "@/lib/session-cwd";
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
@@ -26,15 +27,11 @@ import { rungOffScreen } from "@/lib/bell-marks";
 import { FinishedWatch, type Finished } from "@/lib/finished";
 import { IMPORT_SESSION_EVENT, NEW_SESSION_EVENT, OPEN_DIR_EVENT, OPEN_PATH_EVENT, OPEN_SESSION_EVENT, OPEN_URL_EVENT, STEP_TAB_EVENT } from "@/lib/composer-handoff";
 import {
-  faceHere,
-  fetchDevices,
   fetchLs,
-  fetchSessions,
   fetchTabs,
   notifyFinished,
   openTab,
   recentVisit,
-  syncNow,
   fetchWorkspaces,
   inApp,
   closeSession,
@@ -65,6 +62,7 @@ import { CloseDraftDialog } from "@/components/CloseDraftDialog";
 import { DirPicker } from "@/components/DirPicker";
 import { FloatNav, type NavSeat } from "@/components/FloatNav";
 import {SettingsShell} from "@/views/more/SettingsShell";
+import type {SettingsLeave} from "@/views/more/settings-chrome";
 import {MoreNavigation} from '@/views/more/MoreNavigation';
 import {isMorePage,lastMorePage,rememberMorePage} from "@/lib/more-navigation";
 import { LandingStrip } from "@/components/LandingStrip";
@@ -102,9 +100,8 @@ import {
   type WsSpot,
 } from "@/hooks/use-session-side";
 import { useDayStrips, useStripWidth } from "@/hooks/use-day-strips";
-import { HIDDEN_MS, useHidden } from "@/hooks/use-hidden";
+import { useHidden } from "@/hooks/use-hidden";
 import { useWoken } from "@/hooks/use-woken";
-import { pollQueue } from "@/lib/poll-queue";
 import { LIST_PANE, roomBeside, useListWidth } from "@/hooks/use-list-width";
 import { useAllSessionTabs, IMPORT_PREVIEW_TAB, isNewTab, useSessionTabs } from "@/hooks/use-session-tabs";
 import { delegatedSessionId, delegatedSessionRef, rememberDelegatedSession, useSessionRowLookup, type DelegatedChild } from "@/lib/delegated-sessions";
@@ -228,43 +225,6 @@ type NewTabAt = { machine?: string; dir?: string; inPlace?: boolean };
     is a new tab's page. */
 type PlusDialog = "add" | "add-ticket" | "add-ssh" | "ws-add" | null;
 
-const POLL_MS = 2000;
-/**
- * The beat for a reading **this screen is not drawing the changes of**.
- *
- * ⚠️ **Three calls on one beat was the app's whole heartbeat until
- * 2026-09-11, and it is why the window felt heavy** (用户:「整体 app
- * 很卡顿,不如网页版的流畅」). Measured through the web face, which
- * runs the same `khor_gui_core` entry points the tauri commands do:
- *
- * ```
- * sessions      175–250 ms
- * devices       103–115 ms
- * ```
- *
- * — about 330 ms of work every 2 s, and `top` agreed: **khor-gui 12–15 %
- * of a core while nobody touched it, WebContent 1–3 %**. So the cost was
- * never the rendering; it was three answers being fetched at the pace of
- * the fastest-changing one.
- *
- * **What splits them is not importance, it is what the screen draws.**
- * Away from the machines landing, `devices` feeds a face in the corner
- * and a name in the search words — neither of which moves — while the
- * vitals that do move are not on the glass at all.
- *
- * **It does not stop a landing from being wrong about itself**: a screen
- * that starts drawing a device's vitals without saying so gets them at
- * this pace and looks frozen. The seam is the landing, so a new reader
- * of a fast-moving field belongs on the fast beat or on its own.
- */
-const UNWATCHED_MS = 10_000;
-/** How long a pull waits for its sync round before it reads the rows
-    anyway (`refresh`). */
-const SYNC_WAIT_MS = 6_000;
-/** How often a face on screen says so again: a third of the resident's
-    patience (`ipc::FACE_BEAT` × 3), so one lost beat never drops the
-    pump to its quiet pace. */
-const FACE_BEAT_MS = 10_000;
 /** How long the quit waits, after the last unsaved file's write was
     answered, for the panes to take their drafts off (save-a). A draft
     goes when its view re-renders on the landing — a beat, not a wait. */
@@ -555,10 +515,6 @@ export default function App() {
   const [landing, setLanding] = useState<Landing>(() =>
     landings().some((l) => l.key === place.landing) ? (place.landing as Landing) : "sessions",
   );
-  const [rawRows, setRows] = useState<SessionRow[]>([]);
-  const { rows, read: readSession } = useSessionReads(rawRows);
-  const sessionRequest = useRef(0);
-  const sessionApplied = useRef(0);
   // **Long commands that finished out of sight** (roadmap 2.4,
   // `lib/finished`), said by the system. On screen = this window shown,
   // the sessions page up, and that session's tab the one in front.
@@ -583,7 +539,13 @@ export default function App() {
     }
   }, [windowFocused]);
   const notifications = useNotifications();
-  const [devices, setDevices] = useState<DeviceRow[]>([]);
+  const [arrangeBy, setArrangeBy] = useState<string>(storedArrange);
+  const hidden = useHidden();
+  const woken = useWoken();
+  const { rawRows, devices, rowsRead, devicesRead, sessionReadError, refresh, refreshDevices } = useShellReadings({
+    arrangeBy, hidden, woken, locked: lock.locked, watchDevices: landing === "devices", onSessions: announceFinished,
+  });
+  const { rows, read: readSession } = useSessionReads(rawRows);
   /** Whether this machine can host — `false` on a phone, said by its own
       row (`lib/here`, docs/IOS.md 第二步). Handed down as a context; read
       here for the shell's own acts (the hooks, the editor, the lock). */
@@ -591,9 +553,7 @@ export default function App() {
   // Whether either list has been answered once (components/RegionState):
   // until then an empty array is 「not read yet」, drawn as a skeleton,
   // and never as 「there are none」.
-  const [rowsRead, setRowsRead] = useState(false);
   useEffect(() => { if (rowsRead) void confirmUpdateUiReady().catch(error => console.error("khor: update UI confirmation failed",error)); },[rowsRead]);
-  const [devicesRead, setDevicesRead] = useState(false);
   // The sessions a person has open, as tabs, and which is in front:
   // `selected` is the front tab (`useSessionTabs` — iTerm's arrangement,
   // asked for 2026-09-02). Opening a row opens or focuses its tab;
@@ -713,7 +673,10 @@ export default function App() {
   const browsing = { kind: PAGES, tabs: pageTabs };
   // Narrow face only: which single screen is up. Wide ignores it.
   const [screen, setScreen] = useState<"list" | "detail">(() => place.screen ?? "list");
-  const [stale, setStale] = useState(false);
+  const stale = sessionReadError !== null;
+  const sessionStaleMessage = sessionReadError === null ? undefined : gui.session_list_failed(sessionReadError.message);
+  // A rejected local read is not evidence that every backend route is down.
+  const staleMessage = sessionReadError?.unavailable ? gui.backend_unreachable : undefined;
   // One query per pane: switching landings is not a way of clearing a
   // search, and a search that follows you across panes filters the wrong
   // list on arrival.
@@ -722,7 +685,6 @@ export default function App() {
   // thing you are doing right now, a filter is a way you have decided to
   // look at this list.
   const [words, setWords] = useState<Record<Landing, string[]>>(storedWordsAll);
-  const [arrangeBy, setArrangeBy] = useState<string>(storedArrange);
   const [dialog, setDialog] = useState<PlusDialog>(null);
   /** 安装 khor on this SSH 主机 (the machine page's act): the add dialog
       runs it (round join-d). */
@@ -800,16 +762,20 @@ export default function App() {
   },[landing,morePage,sessionTabs.close]);
   const settingsBack=useRef<(()=>void)|null>(null);
   const settingsNavigate=useRef<((page:MorePage)=>void)|null>(null);
+  const settingsRequest=useRef<SettingsLeave|null>(null);
+  // The current editor approves a whole navigation transaction. A guarded
+  // setter alone would still change selections/tabs behind a cancelled exit.
+  const { requestNavigation, deferNavigation } = useShellNavigation(settingsRequest);
   // **`OPEN_SESSION_EVENT`'s opener**, assigned after every piece it uses
   // exists (`sessionTabs` is declared far above, `setMorePage` right here).
   // The listener's effect was registered before this assignment on purpose:
   // it fires only on a press, never during a render.
-  openSessionRef.current = (id: string) => {
+  openSessionRef.current = (id: string) => requestNavigation(() => {
     setMorePage(null);
     setLanding("sessions");
     sessionTabs.open(id);
     setScreen("detail");
-  };
+  });
   useEffect(() => {
     rememberPlace({ landing, more: morePage, screen, device: selectedDevice, ws: openWs });
     if (isSettingsPage(morePage)) rememberSettingsPage(morePage);
@@ -832,167 +798,6 @@ export default function App() {
     if (!inApp) return;
     return listenNativeEvent<SettingsRequest>("settings:open", request => settingsOpener.current?.(request));
   }, []);
-
-  const hidden = useHidden();
-  // Back from the background with the node caught up (docs/IOS.md 第三步):
-  // the rows and the machines ask again at once, the way `hidden` makes
-  // them (`use-woken`).
-  const woken = useWoken();
-  const pollSessions = useMemo(pollQueue, [arrangeBy]);
-  const pollDevices = useMemo(pollQueue, []);
-
-  // **Telling the resident a face is on screen** (round NET-6): its pump
-  // syncs every 5 s while one is and every 30 s while none is, and a face
-  // arriving gets a round at once — so a person coming back never reads
-  // rows half a minute old. Said on arrival, again every FACE_BEAT_MS
-  // while on screen, and once more on the way out.
-  useEffect(() => {
-    if (hidden) {
-      faceHere(false).catch(() => {});
-      return;
-    }
-    faceHere(true).catch(() => {});
-    const t = window.setInterval(() => faceHere(true).catch(() => {}), FACE_BEAT_MS);
-    return () => window.clearInterval(t);
-  }, [hidden]);
-
-  /* ⚠️ **Tombstone: these were one effect until 2026-09-11** — one
-     `Promise.all` of three calls on the 2 s beat, under a comment that
-     named the bargain it was not keeping:「Nobody looking, nobody
-     paying: this is three calls every two seconds, and it is the app's
-     whole heartbeat」. Nobody looking still paid for all three. The
-     readings and the split are on `UNWATCHED_MS`.
-
-     They stay three effects rather than one effect with three timers
-     because each one's dependencies are what decide its beat, and React
-     already does exactly this bookkeeping for an effect — a hand-rolled
-     scheduler here would be the same thing, written again, with the
-     re-ask-on-arrival behaviour to remember. */
-
-  // **The session rows, and nothing else, are the app's heartbeat.**
-  useEffect(() => {
-    // …and it stops while this face is locked. Nothing draws these, so
-    // the poll would be a locked window asking a node for conversations
-    // every two seconds — the cost this app already paid once for
-    // answers nobody was looking at (`UNWATCHED_MS`), plus the one thing
-    // a lock is for.
-    if (lock.locked) return;
-    let live = true;
-    // The queue outlives this effect, so successive node:woken events
-    // owe only one fresh read after the one already in flight.
-    const read = async () => {
-      if (!live) return;
-      const request = ++sessionRequest.current;
-      // Counted where the call is made, not where it lands: a read that never
-      // answers and a read that was never asked for are different bugs, and
-      // the window is the only place that can tell them apart.
-      const w = window as unknown as { __sessionCalls?: number };
-      w.__sessionCalls = (w.__sessionCalls ?? 0) + 1;
-      // Upstream's draft sync rides the same expression (it must happen before
-      // the read answers, or a draft written this instant is not yet visible).
-      return (syncSessionDrafts(), fetchSessions(arrangeBy))
-        .then((rows) => {
-          if (!live || request < sessionApplied.current) return;
-          sessionApplied.current = request;
-          const w = window as unknown as {
-            __sessionReadError?: string;
-            __sessionReads?: number;
-            __announceError?: string;
-          };
-          delete w.__sessionReadError;
-          w.__sessionReads = (w.__sessionReads ?? 0) + 1;
-          // **The read succeeded, so the list is drawn — before anything is
-          // announced about it.** Announcing is a side effect of a read, not a
-          // condition of one: with the announcement first, anything it threw
-          // left `rowsRead` false and the list on its skeleton for ever, while
-          // the error the page recorded said the read had failed when it had
-          // not (measured on Windows, 2026-11-16).
-          setRows(rows);
-          setRowsRead(true);
-          setStale(false);
-          try {
-            announceFinished(rows);
-          } catch (error) {
-            // Said, not swallowed: a broken announcer is its own bug, and it
-            // must not be able to hide a list that arrived.
-            console.error("khor: finished-announce failed", error);
-            w.__announceError = error instanceof Error ? error.message : String(error);
-          }
-        })
-        .catch((error) => {
-          // **Said, not swallowed.** A failed read leaves the skeleton up and
-          // sets the stale mark; without the reason the next person sees an
-          // empty list and no way to ask why. The reason goes to the console
-          // *and* onto `document` — the window's own page is the only witness
-          // that saw the app's call, and a devtools evaluation is not
-          // (measured 2026-11-16: an invoke issued from devtools never
-          // settles while the app's own answers arrive).
-          const said = error instanceof Error ? error.message : String(error);
-          console.error("khor: session list read failed", error);
-          const w = window as unknown as { __sessionReadError?: string };
-          w.__sessionReadError = said;
-          if (live && request >= sessionApplied.current) setStale(true);
-        });
-    };
-    pollSessions(read, true);
-    const t = setInterval(() => pollSessions(read), hidden ? HIDDEN_MS : POLL_MS);
-    return () => {
-      live = false;
-      clearInterval(t);
-    };
-    // Re-subscribed when the arrangement changes: the new order comes
-    // from the node, so switching modes is a fetch, never a re-sort.
-    //
-    // **And when the window is looked at again**, which is the same
-    // shape: this effect already asks once before it sets its interval,
-    // so coming back is a fresh answer immediately rather than after a
-    // wait — no extra wiring, and nothing to remember to clear.
-    //
-    // **It carries 「后端连不上」 for all three**, and that is a claim
-    // about today's shape rather than a rule: the three answers travel
-    // the same way to the same node, and this one asks most often, so it
-    // is the one that notices first. **A road that could break for
-    // `devices` alone would go unsaid here** — if one ever exists, the
-    // sentence belongs where the failure is, not on the busiest caller.
-  }, [arrangeBy, hidden, woken, lock.locked, pollSessions]);
-
-  // **The machines, at the pace of whichever screen is up.** The vitals
-  // in a row move every few seconds and the machines landing draws them;
-  // everywhere else this answer supplies a face and a name, and those do
-  // not move (`UNWATCHED_MS`).
-  useEffect(() => {
-    let live = true;
-    // A busy node can take longer than the beat. Keep one active read
-    // even when the visible screen or the node's wake state changes.
-    const read = async () => {
-      if (!live) return;
-      return fetchDevices()
-        .then((rows) => {
-          if (!live) return;
-          setDevices(rows);
-          setDevicesRead(true);
-        })
-        // Silent on purpose: 「后端连不上」 belongs to the rows above,
-        // which asks more often and would already be saying it. The rows
-        // already on screen stay — the last reading, not a blank.
-        .catch(() => {});
-    };
-    pollDevices(read, true);
-    const t = setInterval(
-      () => pollDevices(read),
-      hidden ? HIDDEN_MS : landing === "devices" ? POLL_MS : UNWATCHED_MS,
-    );
-    return () => {
-      live = false;
-      clearInterval(t);
-    };
-    // **Arriving at the machines landing is a fetch, not a wait**: the
-    // landing is a dependency, so stepping onto it rebuilds this effect
-    // and asks now or after the read already in flight. That is the same
-    // property the rows rely on for `hidden`, and it is why the slow
-    // beat is not felt on arrival — only by a card left open, which is
-    // the machines landing and therefore fast again.
-  }, [hidden, woken, landing, pollDevices]);
 
   // Also covers tab switching, restoration and sessions opened by links. A
   // later poll alone is not a new look; useSessionAttention separately confirms
@@ -1019,30 +824,29 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionTabs.open, readSession]);
 
-  const openChildSession = useCallback((parent: SessionRow, child: DelegatedChild) => {
+  const openChildSession = useCallback((parent: SessionRow, child: DelegatedChild) => requestNavigation(() => {
     const id = delegatedSessionId(parent, child);
     rememberDelegatedSession(id, child);
     sessionTabs.open(parent.id);
     sessionTabs.open(id);
     setMorePage(null); setSwitchingTabs(false); setLanding("sessions"); setScreen("detail");
-  }, [sessionTabs.open]);
+  }), [sessionTabs.open,requestNavigation]);
 
 
-  const openNotification = (item: NotificationBanner): boolean => {
-    if (item.members) {
-      setMorePage(null);
-      setSwitchingTabs(false);
-      setLanding("sessions");
-      setScreen("list");
-      return true;
-    }
-    const row = rawRows.find((r) => r.id === item.session && r.execution_home === item.home);
-    if (!row) return false;
-    setMorePage(null);
-    setSwitchingTabs(false);
-    setLanding("sessions");
-    onSelect(row);
-    return true;
+  const openNotification = (item: NotificationBanner): boolean|'pending' => {
+    const row = rawRows.find(r => r.id === item.session && r.execution_home === item.home);
+    if (!item.members && !row) return false;
+    let synchronous=true,opened=false;
+    requestNavigation(()=>{
+      setMorePage(null);setSwitchingTabs(false);setLanding("sessions");
+      if(item.members)setScreen("list");else onSelect(row!);
+      opened=true;
+      // A deferred approval closes the banner only when it actually opens.
+      // Cancelling the editor's guard leaves both the draft and banner alone.
+      if(!synchronous)dismissNotification(item.key);
+    });
+    synchronous=false;
+    return opened?true:'pending';
   };
   const notificationsPresence = useRef<NotificationPresence>({ waiting: true, snapshot: null });
   useEffect(() => {
@@ -1062,33 +866,6 @@ export default function App() {
     (q: string) => setQueries((was) => ({ ...was, [landing]: q })),
     [landing],
   );
-
-  // Pinning: ask the node, then refresh from it. **The rows are not
-  // reordered here** — the order is the node's answer, and guessing it
-  // locally would mean the screen briefly shows an order the library
-  // never produced (and permanently shows it if the call fails).
-  // **Pulling a list down is a sync round** (the redesign): every machine
-  // is asked now (`syncNow`, the node's `sync_now`), then the rows and the
-  // machines are read again — so a machine that answered shows what it
-  // has, and one that did not is marked quiet by its road and its rows
-  // dim with 无法获取 and the time they were last heard (`SessionsList`).
-  // **Bounded**: a machine that is away costs a dial's timeout, and the
-  // spinner does not wait for it — the round goes on, the next poll
-  // reads what it brought.
-  const refresh = useCallback(async () => {
-    await Promise.race([syncNow().catch(() => undefined), new Promise((r) => setTimeout(r, SYNC_WAIT_MS))]);
-    const request = ++sessionRequest.current;
-    const [s, d] = await Promise.all([fetchSessions(arrangeBy), fetchDevices()]);
-    if (request >= sessionApplied.current) {
-      sessionApplied.current = request;
-      setRows(s);
-    }
-    setDevices(d);
-    setRowsRead(true);
-    setDevicesRead(true);
-  }, [arrangeBy]);
-
-
 
   /**
    * Rows whose last pin attempt did not take, by row id.
@@ -1476,7 +1253,7 @@ export default function App() {
   useEffect(() => {
     if (morePage === null && !switchingTabs) seatScreen.current[landing] = screen;
   }, [landing, screen, morePage, switchingTabs]);
-  const goLanding = (key: Landing) => {
+  const goLanding = (key: Landing) => requestNavigation(() => {
     // The seat that is showing, pressed again: its root, then its top.
     if (narrow && morePage === null && key === landing) {
       setSwitchingTabs(false);
@@ -1503,7 +1280,7 @@ export default function App() {
       // Choosing a landing brings a list put away back, at the width it had.
       listPane.expand();
     });
-  };
+  });
   const me = devices.find((d) => d.me) ?? null;
   /** The wide face's list put away by pressing the open landing again. */
   const folded = !narrow && listPane.collapsed;
@@ -1516,11 +1293,15 @@ export default function App() {
   const enterSettings = (request: SettingsRequest = {}) => {
     const pane = request.pane;
     const explicit = isSettingsPage(pane);
-    setMorePage(explicit ? pane === "terminal" ? "session" : pane : lastSettingsPage());
-    setSettingsAnchor(pane === "terminal" ? "terminal" : null);
-    setSwitchingTabs(false);
-    setScreen("detail");
-    listPane.expand();
+    const next=explicit ? pane === "terminal" ? "session" : pane : lastSettingsPage();
+    if(settingsOpen&&next===morePage&&pane!=="terminal"){
+      settingsNavigate.current?.(next);return;
+    }
+    requestNavigation(()=>{
+      setMorePage(next);
+      setSettingsAnchor(pane === "terminal" ? "terminal" : null);
+      setSwitchingTabs(false);setScreen("detail");listPane.expand();
+    });
   };
   useEffect(()=>{
     if (settingsAnchor !== "terminal" || morePage !== "session" || narrow && screen !== "detail") return;
@@ -1535,11 +1316,11 @@ export default function App() {
     setSwitchingTabs(false);
     listPane.expand();
   };
-  const openMyKhor = () => {
+  const openMyKhor = () => requestNavigation(() => {
     setMorePage("me");
     setScreen("detail");
     setSwitchingTabs(false);
-  };
+  });
   const dial = !narrow && morePage === "me";
   const strip = (
     <LandingStrip
@@ -1628,7 +1409,7 @@ export default function App() {
     // Nth glyph the strip shows, in the order 外观 → 导航 set. The Mac
     // menu bar's View items still name the old fixed order (`menu.rs`,
     // native — not changed here).
-    go: (i) => {
+    go: (i) => requestNavigation(() => {
       const l = landings().find((x) => x.key === navOrder[i]);
       if (!l) return;
       setMorePage(null);
@@ -1636,19 +1417,15 @@ export default function App() {
       setScreen("list");
       setSwitchingTabs(false);
       listPane.expand();
-    },
+    }),
     settings: moreSettings,
-    me: () => {
-      setMorePage("me");
-      setScreen("detail");
-      setSwitchingTabs(false);
-    },
-    doctor: () => {
+    me: openMyKhor,
+    doctor: () => requestNavigation(() => {
       setMorePage("doctor");
       setScreen("detail");
       setSwitchingTabs(false);
-    },
-    closePage: morePage !== null ? () => setMorePage(null) : null,
+    }),
+    closePage: morePage !== null ? () => requestNavigation(()=>setMorePage(null)) : null,
     lock: lock.facts?.on ? lock.now : null,
     find: () => window.dispatchEvent(new Event(FIND_ALL)),
     import: () => openImportRef.current(),
@@ -1703,15 +1480,15 @@ export default function App() {
   );
   /** Configuration belongs to the retained sidebar; only a created
       session gets a content tab. Context and the cancellation road stay intact. */
-  const openNewTab = (at: NewTabAt = {}) => {
+  const openNewTab = (at: NewTabAt = {}) => requestNavigation(() => {
     if(!creating||JSON.stringify(creating.at)!==JSON.stringify(at))setCreating({key:crypto.randomUUID(),at,from:{landing,screen,morePage,front:isNewTab(selected)?null:selected}});
     setImporting(false);setImportPreview(null);sessionTabs.close(IMPORT_PREVIEW_TAB);
     setMorePage(null);setLanding('sessions');setScreen('list');listPane.show(true);
-  };
+  });
   openNewTabRef.current = openNewTab;
-  openImportRef.current = () => {
+  openImportRef.current = () => requestNavigation(() => {
     setCreating(null);setMorePage(null);setLanding('sessions');setImporting(true);setScreen('list');listPane.show(true);
-  };
+  });
   const leaveCreation = () => {
     if(!creating)return;const {from,at}=creating;setCreating(null);
     if(at.inPlace)setWsBack(true);
@@ -1929,12 +1706,12 @@ export default function App() {
   // files at that path.
   const openDirRef = useRef<(machine: string, path: string) => void>(() => {});
   /** The main area's road for a directory. */
-  const openDirMain = (machine: string, path: string) => {
+  const openDirMain = (machine: string, path: string) => requestNavigation(() => {
     const d = devices.find((x) => x.name === machine);
     if (!d) return;
     setLanding("workspaces");
     openWorkspace({ device: d.id, machine, path } as WorkspaceRow);
-  };
+  });
   /** **Whether a thing a session printed opens in its 附栏** (UX-30 §4):
       with a session in front, paths, URLs and directories open inside
       the 附栏 — the main area is the session, always. On the wide face
@@ -2022,9 +1799,10 @@ export default function App() {
     if (!d) return;
     const name = machine || d.name;
     if (dir) return openDirMain(name, path);
+    const commit = deferNavigation();
     void fetchWorkspaces()
       .catch(() => [] as WorkspaceRow[])
-      .then((list) => {
+      .then((list) => commit(() => {
         const ws = holding(list, d.id, path);
         setMorePage(null);
         setLanding("workspaces");
@@ -2035,7 +1813,7 @@ export default function App() {
         );
         setReveal({ path, line, at: Date.now() });
         setScreen("detail");
-      });
+      }));
   };
   openPathRef.current = (machine, path, dir, line, session) => {
     if(session)return openContent(dir?"workspace":"file",machine,path,line,session);
@@ -2055,26 +1833,15 @@ export default function App() {
       and skipped this machine — a leftover from when an empty device meant
       this one — so a page here opened with no machine and the pill asked
       for one and an address. */
-  const openUrlMain = (machine: string, url: string, column: boolean, device?: string) => {
+  const openUrlMain = (machine: string, url: string, column: boolean, device?: string) => requestNavigation(() => {
     if (column && selectedRow) return openContent("page", device || machine || selectedRow.home, url);
     const d = devices.find((x) => device !== undefined && x.id === device) ?? (machine === "" ? null : devices.find((x) => x.name === machine));
-    void openTab("page", d?.id ?? device ?? "", url, fromSession())
-      .then((id) => {
-        if (column && selectedRow) {
-          // In front at once, and in the list: the 附栏's page is the tab
-          // just opened, not the one in front before (the landing's beat
-          // would have caught up a beat late, the 附栏 had none).
-          pageTabs.focus(id);
-          setSideBrowse({ page: true });
-          sideTo("browser");
-          return;
-        }
-        setMorePage(null);
-        setLanding("browser");
-        setScreen("detail");
-      })
-      .catch(() => {});
-  };
+    // Leaving the editor and creating a browsing tab are one approved act.
+    // Do not create a persisted tab first and ask about the draft afterwards,
+    // or let a later response navigate over a newly opened settings editor.
+    setMorePage(null);setLanding("browser");setScreen("detail");
+    void openTab("page", d?.id ?? device ?? "", url, fromSession()).catch(() => {});
+  });
   openUrlRef.current = (machine, url, session) => session?openContent("page",machine,url,null,session):openUrlMain(machine,url,inColumn());
   useEffect(() => {
     const path = (e: Event) => {
@@ -2311,7 +2078,7 @@ export default function App() {
       place on its page, opened at the file. */
   const showFile: ShowFile = (machine, abs) => {
     const device = devices.find((d) => d.name === machine) ?? null;
-    const onPage = () => {
+    const openMachineFile = () => {
       if (device === null) return;
       setMorePage(null);
       setLanding("devices");
@@ -2321,15 +2088,17 @@ export default function App() {
       setFileStart({ path: abs, at: Date.now() });
       setScreen("detail");
     };
-    void fetchWorkspaces().then((list) => {
+    const commit = deferNavigation();
+    const onPage = () => commit(openMachineFile);
+    void fetchWorkspaces().then((list) => commit(() => {
       const ws = device === null ? null : holding(list, device.id, abs);
-      if (ws === null) return onPage();
+      if (ws === null) return openMachineFile();
       setMorePage(null);
       setLanding("workspaces");
       setOpenWs({ device: ws.device, machine: ws.machine || ws.device, path: ws.path });
       setReveal({ path: abs, line: null, at: Date.now() });
       setScreen("detail");
-    }, onPage);
+    }), onPage);
   };
 
   /** **Where the session is**, for the column's 工作区 seat (UX-30 §2:
@@ -2669,7 +2438,7 @@ export default function App() {
             tabs={browsing.tabs}
             narrow
             pane={null}
-            caption={stale ? gui.backend_unreachable : undefined}
+            caption={staleMessage}
             screen={sideBrowse.page ? "detail" : "list"}
             onOpen={() => setSideBrowse({ page: true })}
             onBack={sideFrom === "recent" ? backToRecent : () => setSideBrowse({ page: false })}
@@ -2694,7 +2463,7 @@ export default function App() {
           <QuotaLanding
             key={sideEntry}
             narrow
-            stale={stale}
+            stale={staleMessage !== undefined}
             devices={devices}
             pane={null}
             // The landing's search and ticks are the landing's: the seat
@@ -2820,7 +2589,7 @@ export default function App() {
     // detail and on the narrow one is the list alone.
     openWs ? (
       <WorkspacePane
-        status={stale ? gui.backend_unreachable : undefined}
+        status={staleMessage}
         sessionContent={contentContext}
         memory={workspaceMemories.retain(openWs)}
         devices={devices}
@@ -3010,9 +2779,7 @@ export default function App() {
         start={dialog === "add-ssh" ? "ssh" : "ticket"}
         promote={promoting}
         onAdded={() => {
-          fetchDevices()
-            .then(setDevices)
-            .catch(() => {});
+          refreshDevices().catch(() => {});
           refresh().catch(() => {});
         }}
         onOpenSession={(id) => {
@@ -3096,7 +2863,7 @@ export default function App() {
       onNew={() => openNewTab()}
       newLabel={gui.new_session}
       onBack={() => setScreen("list")}
-      caption={stale ? gui.backend_unreachable : undefined}
+      caption={sessionStaleMessage}
       // ⚠️ 墓碑 (UX-31 → NOTICE-BRIEF, the owner 2026-10-08: 「别的会话
       // 不用提醒」): the window's foot hung under the pill here — what was
       // happening in other sessions, growing the pill a row. The list's
@@ -3280,7 +3047,7 @@ export default function App() {
 
   const settingsView = settingsOpen && morePage ? <SettingsShell page={morePage}
     onPage={page=>{setMorePage(page);setScreen("detail");}}
-    onExit={leaveMorePage} onNavigationChange={open=>{if(narrow)setScreen(open?'list':'detail');}} backRef={settingsBack} navigateRef={settingsNavigate} caption={stale ? gui.backend_unreachable : undefined}>
+    onExit={leaveMorePage} onNavigationChange={open=>{if(narrow)setScreen(open?'list':'detail');}} backRef={settingsBack} navigateRef={settingsNavigate} requestRef={settingsRequest} caption={staleMessage}>
     {morePageEl}
   </SettingsShell> : morePageEl;
 
@@ -3334,7 +3101,7 @@ export default function App() {
       // 2 条): the tabs are a pane here now, so this landing has the
       // same seam and the same 「再按一次收起」 as every other one.
       pane={narrow ? null : listPane}
-      caption={stale ? gui.backend_unreachable : undefined}
+      caption={staleMessage}
       // Narrow: the tabs are the list screen and a page the detail one,
       // the same pair every landing uses (the owner, 2026-10-02).
       screen={screen}
@@ -3386,7 +3153,7 @@ export default function App() {
   }
 
   /** A hit from ⌘K: go where it lives (`Node::find`'s kinds). */
-  const jump = (hit: { kind: string; id: string; note: string | null }) => {
+  const jump = (hit: { kind: string; id: string; note: string | null }) => requestNavigation(() => {
     setMorePage(null);
     if (hit.kind === "session") {
       setLanding("sessions");
@@ -3412,7 +3179,7 @@ export default function App() {
       setMorePage(hit.id as MorePage);
       setScreen("detail");
     }
-  };
+  });
   // **The left block's first row** (docs/SHELL.md 第十三轮): macOS's
   // buttons, the one search box, the landing's 「+」. `bare` where there
   // is no column beside the rail to search — a 「…」 page, or the list
@@ -3472,8 +3239,13 @@ export default function App() {
    * - A file uncovers nothing here: its listing is the machine page's
    *   own, under the file (`MachineFiles`), and only the file moves.
    */
+  // Setup is one retained owner. Its real view becomes the back-swipe
+  // destination; rendering `list` again here would mount a fresh discovery
+  // and expose different filters, picks and scroll position under the finger.
+  const retainedSetup=sessions&&(importing||creating!==null)&&morePage===null;
+  const setupUnder=retainedSetup&&screen!=="list"&&!switchingTabs;
   const under: ReactNode =
-    !narrow || swipeBack === null || swipesFile || settingsOpen
+    !narrow || swipeBack === null || swipesFile || settingsOpen || setupUnder
       ? null
       : switchingTabs
         ? (
@@ -3493,7 +3265,7 @@ export default function App() {
             ? (
                 <QuotaLanding
                   narrow
-                  stale={stale}
+                  stale={staleMessage !== undefined}
                   devices={devices}
                   pane={null}
                   query={queries.quota}
@@ -3588,12 +3360,17 @@ export default function App() {
               </SideSeatsProvider></FocusedPageProvider>
             </div>
           )}
-          <div ref={setSwipeHost} data-swipe-host data-screen-front className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-          {!fullScreen && (!settingsOpen || screen === "list") && sideHead}
-          {/* Sidebar setup survives the narrow list/detail road. Form drafts
-              and discovery filters keep one mounted owner. */}
-          {sessions&&(importing||creating)&&<div data-session-setup-narrow-seat inert={screen!=='list'||undefined} aria-hidden={screen!=='list'||undefined}
-            className="min-h-0 flex-1 flex-col" style={{display:screen==='list'&&!switchingTabs?'flex':'none'}}>{list}</div>}
+          {retainedSetup&&<div data-session-setup-narrow-seat data-nav-host data-screen-under={setupUnder||undefined}
+            data-leaving={setupUnder&&leaving||undefined}
+            inert={screen!=="list"||switchingTabs||undefined} aria-hidden={screen!=="list"||switchingTabs||undefined}
+            className={cn("flex min-h-0 flex-1 flex-col overflow-hidden bg-background",setupUnder&&"absolute inset-0 pt-safe-top")}
+            style={switchingTabs?{display:'none'}:undefined}>
+            {sideHead}
+            <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">{list}</div>
+          </div>}
+          <div ref={setSwipeHost} data-swipe-host data-screen-front className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
+            style={retainedSetup&&screen==='list'&&!switchingTabs?{display:'none'}:undefined}>
+          {!retainedSetup && !fullScreen && (!settingsOpen || screen === "list") && sideHead}
           {/* ⚠️ 墓碑 (2026-09-23, docs/SHELL.md 第十轮, 第十三轮): a
               `[data-traffic-room]` spacer stood here, holding the head of
               the screen clear for macOS's three buttons; then the
@@ -3657,7 +3434,7 @@ export default function App() {
                     // to be the other half of a pair.)
                     <QuotaLanding
                       narrow
-                      stale={stale}
+                      stale={staleMessage !== undefined}
                       devices={devices}
                       // Narrow has one screen and nothing beside it, so
                       // there is no width to remember and no seam to
@@ -3731,7 +3508,7 @@ export default function App() {
           ) : quotas ? (
             <QuotaLanding
               narrow={false}
-              stale={stale}
+              stale={staleMessage !== undefined}
               devices={devices}
               // **The shell's own seam, not a `w-72` of its own**
               // (第 6 条 / 第 4 条). Sharing `listPane` is what makes
@@ -3797,7 +3574,7 @@ export default function App() {
                   onNew={() => openNewTab()}
                   onReorder={sessionTabs.reorder}
                   stripData={{ "data-session-tabs": "", "aria-label": gui.session_tabs }}
-                  caption={stale ? gui.backend_unreachable : !side.open ? content.error : undefined}
+                  caption={stale ? sessionStaleMessage : !side.open ? content.error : undefined}
 
                 >
                   <Fault name="detail" reset={seamAt}>{detail??emptyDetail}</Fault>
@@ -3821,7 +3598,7 @@ export default function App() {
                     // system's mark R0's avatar, both written by
                     // `MachineCard` — `PageSubtitle`, `PageAvatar`; its
                     // version and reading age are the card's, 2026-10-01.)
-                    caption={stale ? gui.backend_unreachable : undefined}
+                    caption={sessions ? sessionStaleMessage : staleMessage}
                   >
                     <Fault name="detail" reset={seamAt}>
                       {detail??emptyDetail}

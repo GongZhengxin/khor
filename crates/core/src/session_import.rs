@@ -71,6 +71,10 @@ pub struct ImportRow {
     /// Already on this home's Khor list. Opening it must not create a copy.
     #[serde(default)]
     pub existing_id: Option<String>,
+    /// Skip automatic excerpts when the first read must unpack a cold history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub preview_on_demand: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]

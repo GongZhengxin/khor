@@ -1,18 +1,16 @@
 import {useHistoryForeground} from '@/hooks/use-history-foreground';
-import {useEffect,useState,type ReactNode} from 'react';
+import {useEffect,useState} from 'react';
 import type {AcpTool} from '@/lib/acp-view';
 import type {HistoryRecordRef} from '@/gen/bindings/HistoryRecordRef';
-import type {HistoryExportControl} from '@/hooks/use-history-export';
 import {historyApi} from '@/lib/history-api';
 import {historyToolCache,readHistoricalTool} from '@/lib/history-tools';
 import {retainHistoryRecord} from '@/lib/history-record-budget';
 import {historyRecordFailure} from '@/lib/history-record-presentation';
 import {AgentTool} from '@/components/ai-elements/agent';
-import {Button} from '@/components/ui/button';
-import {gui} from '@/gen/catalog';
+import {HistoryRecordStatus} from './HistoryRecordStatus';
 
-export function HistoricalTool({id,binding,tool,references=[],open,onOpenChange,onOpenFile,exporter,active=false}:{
- active?:boolean;id:string;binding:string;tool:AcpTool;references?:HistoryRecordRef[];open:boolean;onOpenChange:(open:boolean)=>void;onOpenFile:(path:string)=>void;exporter?:HistoryExportControl;
+export function HistoricalTool({id,binding,tool,references=[],open,onOpenChange,onOpenFile,active=false}:{
+ active?:boolean;id:string;binding:string;tool:AcpTool;references?:HistoryRecordRef[];open:boolean;onOpenChange:(open:boolean)=>void;onOpenFile:(path:string)=>void;
 }){
  const visible=useHistoryForeground();
  const key=JSON.stringify([id,binding,tool.sourceTool?.cursor??references.map(ref=>ref.cursor),tool.id]);
@@ -28,13 +26,8 @@ export function HistoricalTool({id,binding,tool,references=[],open,onOpenChange,
   return()=>{stop.abort();release?.();setResult(undefined);void source.dispose()};
  },[id,binding,key,open,attempt,visible]);
  const current=result?.key===key?result:undefined;
- let content:ReactNode;
- if(open&&!current?.tool){
-  const error=current?.error,reference=references.at(-1);
-  content=<p role="status" className="text-caption text-muted-foreground">{!error?gui.history_loading:error==='read'?gui.history_read_failed:error==='limit'?gui.history_record_preview_limit:gui.history_record_unsupported}
-   {error==='read'&&<Button size="sm" variant="ghost" onClick={()=>retry(value=>value+1)}>{gui.region_retry}</Button>}
-   {error&&error!=='read'&&reference&&exporter?.available&&<Button size="sm" variant="ghost" disabled={exporter.busy} onClick={()=>exporter.run(reference)}>{gui.history_export}</Button>}
-  </p>;
- }
+ const content=open&&!current?.tool
+  ? <HistoryRecordStatus error={current?.error} onRetry={()=>retry(value=>value+1)}/>
+  : undefined;
  return <AgentTool tool={current?.tool??{...tool,deferred:tool.deferred??true}} active={active} open={open} onOpenChange={onOpenChange} onOpenFile={onOpenFile}>{content}</AgentTool>;
 }

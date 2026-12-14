@@ -19,8 +19,8 @@ import {IconBack,IconCheck,IconClose,IconFiles,IconHistory,IconSearch,IconReload
 import {ListReadingContext} from '@/hooks/use-list-reading';
 import type {PaneWidth} from '@/hooks/use-list-width';
 import {agentPresentation} from '@/lib/acp-session';
-import {importAction,importAgentChoices,importRows,importRowKey,importWorkspaces,installedImportAgents} from '@/lib/session-import';
-import {readImportCatalog,refreshImportCatalog} from '@/lib/session-import-source';
+import {importAction,importAgentChoices,importRows,importRowKey,importWorkspaces,discoveredImportAgents} from '@/lib/session-import';
+import {readImportCatalog,refreshImportCatalog,receiveImportCatalog} from '@/lib/session-import-source';
 import {openImportPreview,readImportMessage,type ImportPreview} from '@/lib/session-import-preview';
 import {claimImportIntent,settleImportIntent} from '@/lib/session-import-intent';
 import {gui} from '@/gen/catalog';
@@ -93,18 +93,18 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
       const [catalog,inventory]=await Promise.all([readImportCatalog(selected),agentFleet(selected).then(value=>({value,error:null}),error=>({value:null,error:why(error)}))]);
       const fleet=inventory.value;
       if(generation!==epoch.current)return;
-      setSources(was=>({...was,[selected]:{catalog,fleet}}));
+      setSources(was=>receiveImportCatalog(was,selected,catalog,fleet));
       setQueriedHome(selected);
       if(inventory.error)setProblems(was=>({...was,inventory:inventory.error!}));
-      const installed=fleet?installedImportAgents(fleet):new Set<string>();
+      const installed=fleet?discoveredImportAgents(fleet):new Set<string>();
       const choices=importAgentChoices(catalog,fleet).filter(item=>(force||installed.has(item.agent))&&(force||item.at_ms===null||Date.now()-item.at_ms>60_000));
       let index=0;
       const worker=async()=>{while(generation===epoch.current&&index<choices.length){
         const item=choices[index++];
-        try{const fresh=await refreshImportCatalog(selected,item.agent);if(generation===epoch.current)setSources(was=>({...was,[selected]:{catalog:fresh,fleet}}));}
+        try{const fresh=await refreshImportCatalog(selected,item.agent);if(generation===epoch.current)setSources(was=>receiveImportCatalog(was,selected,fresh,fleet));}
         catch(error){if(generation!==epoch.current)return;setProblems(was=>({...was,[item.agent]:why(error)}));
           const failed=await readImportCatalog(selected).catch(()=>null);
-          if(generation===epoch.current&&failed)setSources(was=>({...was,[selected]:{catalog:failed,fleet}}));}
+          if(generation===epoch.current&&failed)setSources(was=>receiveImportCatalog(was,selected,failed,fleet));}
       }};
       await Promise.all([worker(),worker()]);
     }catch(error){if(generation===epoch.current){setQueriedHome(null);setSources(was=>{const next={...was};delete next[selected];return next;});setError(why(error));}}
@@ -120,7 +120,7 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
   useEffect(()=>{
     if(!home||offline)return;
     const updated=(event:Event)=>{const catalog=(event as CustomEvent<ImportCatalog>).detail;
-      if(catalog?.home===home)setSources(was=>was[home]&&was[home].catalog.at_ms<=catalog.at_ms?{...was,[home]:{...was[home],catalog}}:was);};
+      if(catalog?.home===home)setSources(was=>receiveImportCatalog(was,home,catalog));};
     window.addEventListener('agent-catalog:updated',updated);
     return()=>window.removeEventListener('agent-catalog:updated',updated);
   },[home,offline]);
@@ -185,13 +185,15 @@ export function SessionImportSidebar({devices,pane,narrow,previewKey,onCancel,on
 
   const ordered=arrange==='workspace'?workspaces.flatMap(group=>group.rows.map(row=>({row,group:group.cwd||gui.import_directory_unknown}))):rows.map(row=>({row,group:''}));
   const sideRows:SideRow[]=ordered.map(({row,group})=>{
-    const key=importRowKey(home!,row),action=admitted.current.has(key)?'open':importAction(row,catalog?.agents.find(agent=>agent.agent===row.agent));
-    const state=row.execution==='live'?gui.import_status_running:row.execution==='ended'?gui.recovery_ended:row.execution==='offline'?gui.import_status_offline:gui.filter_unknown;
+    const sourceAgent=catalog?.agents.find(item=>item.agent===row.agent);
+    const key=importRowKey(home!,row),action=admitted.current.has(key)?'open':importAction(row,sourceAgent);
+    const state=row.execution==='live'?gui.recovery_live:row.execution==='ended'?gui.recovery_ended:row.execution==='offline'?gui.import_status_offline:gui.filter_unknown;
     return {id:key,group,pinned:false,face:{machine:device?.face??null},mark:sessionKind('observe',row.agent),title:row.title,
       name:row.title,find:`${row.title} ${row.cwd}`,selected:previewKey===key,
-      sub:catalog?.agents.find(agent=>agent.agent===row.agent)?.read?<ImportExcerpt key={JSON.stringify([key,row.updated_at])} row={row} home={home!} read={message}/>:undefined,
+      sub:!sourceAgent?.read?gui.import_read_unsupported:row.preview_on_demand?undefined:
+        <ImportExcerpt key={JSON.stringify([key,row.updated_at])} row={row} home={home!} read={message}/>,
       corners:{top:row.existing_id||admitted.current.has(key)?gui.import_existing:state,bottom:row.updated_at&&Number.isFinite(Date.parse(row.updated_at))?<span title={gui.import_updated_at}>{ago(Date.parse(row.updated_at))}</span>:undefined},
-      menu:[],onOpen:()=>void showPreview(row),rowData:{'data-import-row':key,'data-import-agent':row.agent,'data-import-intent':action},
+      menu:[],onOpen:sourceAgent?.read?()=>void showPreview(row):undefined,rowData:{'data-import-row':key,'data-import-agent':row.agent,'data-import-intent':action},
       after:<button type="button" data-import-select={key} aria-label={`${picked.has(key)?gui.files_deselect:gui.files_select} ${row.title}`} aria-pressed={picked.has(key)} disabled={!['import','observe'].includes(action)||batch}
         onClick={()=>{setImported(0);setPicked(was=>{const next=new Map(was);if(!next.delete(key))next.set(key,{home:home!,row});return next;});}}
         className="flex min-h-touch w-touch flex-none items-center justify-center rounded-md disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-ring">

@@ -78,7 +78,12 @@ impl ContentReference {
                 ContentEvent::Update {
                     update,
                     starts_message,
-                } => entries.push((index, ProjectedBody::Note(update), starts_message)),
+                } => {
+                    // The preview also works without an activity index.
+                    if !super::journal::is_control_update(&update) {
+                        entries.push((index, ProjectedBody::Note(update), starts_message));
+                    }
+                }
                 ContentEvent::LocalUserEcho
                 | ContentEvent::LiveOnlyNotice
                 | ContentEvent::Turn { .. } => {}
@@ -256,7 +261,7 @@ impl ContentLocator {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReadBinding {
     version: u8,
@@ -264,14 +269,35 @@ pub struct ReadBinding {
     reference: ContentReference,
     /// Opaque selector for one published ACP base, never part of the provider's
     /// native ID. Absence keeps pre-change bindings on legacy current/.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     journal_generation: Option<String>,
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(default)]
     observed_cache: bool,
 }
-fn is_false(value: &bool) -> bool {
-    !*value
+
+// Compact MessagePack encodes structs by position. On a first observation
+// there may be no generation yet. Emit nil in slot four before writing the
+// cache flag in slot five. Keep older three/four-slot bindings and JSON intact.
+impl Serialize for ReadBinding {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let generation = self.journal_generation.is_some()
+            || (self.observed_cache && !serializer.is_human_readable());
+        let fields = 3 + usize::from(generation) + usize::from(self.observed_cache);
+        let mut out = serializer.serialize_struct("ReadBinding", fields)?;
+        out.serialize_field("version", &self.version)?;
+        out.serialize_field("view", &self.view)?;
+        out.serialize_field("reference", &self.reference)?;
+        if generation {
+            out.serialize_field("journal_generation", &self.journal_generation)?;
+        }
+        if self.observed_cache {
+            out.serialize_field("observed_cache", &self.observed_cache)?;
+        }
+        out.end()
+    }
 }
+
 impl ReadBinding {
     pub fn new(view: SessionId, reference: ContentReference) -> Result<Self, String> {
         let binding = Self {
@@ -538,8 +564,23 @@ mod tests {
         );
         let acp = ContentReference::observed(&observed(9));
         let notice = json!({"kind":"update","notification":{"sessionId":"s","update":{"sessionUpdate":"notice","severity":"warning","title":"transient"}}});
-        let projected = acp.body_projection(&notice.to_string()).unwrap();
-        assert!(projected.complete && projected.entries.is_empty());
+        let commands = json!({"kind":"update","notification":{"sessionId":"s","update":{
+            "sessionUpdate":"available_commands_update","availableCommands":[]
+        }}});
+        let cursor = json!({"kind":"update","notification":{"sessionId":"s","update":{
+            "sessionUpdate":"cursor_update","cursorId":"read:v1:opaque","anchor":null,"capabilities":{}
+        }}});
+        for control in [notice, commands, cursor.clone()] {
+            let projected = acp.body_projection(&control.to_string()).unwrap();
+            assert!(projected.complete && projected.entries.is_empty());
+        }
+        let mut malformed = cursor;
+        malformed["notification"]["update"]["cursorId"] = json!("");
+        assert!(
+            !acp.body_projection(&malformed.to_string())
+                .unwrap()
+                .complete
+        );
     }
 
     #[test]
@@ -614,6 +655,7 @@ mod tests {
         reference.namespace = ObservationNamespace::Native;
         reference.agent = "codex".into();
         for record in [
+            serde_json::json!({"type":"session_meta","payload":{"id":"s","dynamic_tools":[]}}),
             serde_json::json!({"type":"compacted","payload":{"replacement_history":[]}}),
             serde_json::json!({"type":"response_item","payload":{"type":"reasoning","summary":[],"encrypted_content":"opaque"}}),
             serde_json::json!({"type":"event_msg","payload":{"type":"item_completed",
@@ -628,6 +670,7 @@ mod tests {
         }
         for record in [
             serde_json::json!({"type":"new_format","payload":{}}),
+            serde_json::json!({"type":"session_meta","payload":{}}),
             serde_json::json!({"type":"compacted"}),
             serde_json::json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage"}}}),
         ] {

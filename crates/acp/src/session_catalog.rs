@@ -67,35 +67,92 @@ pub async fn session_catalog(
     command: &str,
     cwd: Option<PathBuf>,
 ) -> Result<SessionCatalog, Refusal> {
+    match probe_catalog(command, cwd).await? {
+        CatalogProbe::Available { catalog, .. } => Ok(catalog),
+        CatalogProbe::Unavailable(error) => Err(error),
+    }
+}
+
+/// Only a missing handshake permits trying a separate native history reader.
+/// Never reinterpret login, protocol or session/list failures as an empty list.
+#[derive(Debug)]
+pub enum CatalogProbe {
+    Available {
+        catalog: SessionCatalog,
+        agent_name: Option<String>,
+        agent_version: Option<String>,
+    },
+    Unavailable(Refusal),
+}
+
+pub async fn probe_catalog(command: &str, cwd: Option<PathBuf>) -> Result<CatalogProbe, Refusal> {
     let agent = AcpAgent::from_str(command).map_err(|error| Refusal::Wont(error.to_string()))?;
     let (tx, rx) = oneshot::channel();
+    let (hello, mut acknowledged) = oneshot::channel();
     // Await the connection owner as well as the answer. Cancellation drops
     // this owner; a discovery request never leaves a detached listing task.
-    Client
+    let connected = Client
         .builder()
         .connect_with(agent, move |connection: ConnectionTo<Agent>| async move {
-            let answer = discover(&connection, cwd).await;
+            let answer = discover(&connection, cwd, hello).await;
             let _ = tx.send(answer);
             Ok(())
         })
-        .await
-        .map_err(|error| Refusal::Wont(error.to_string()))?;
-    rx.await
-        .map_err(|_| Refusal::Wont("The agent ended before listing sessions".into()))?
+        .await;
+    match rx.await {
+        Ok(Err(error)) => Err(error),
+        Ok(Ok(answer)) => {
+            connected.map_err(|error| Refusal::Wont(error.to_string()))?;
+            Ok(answer)
+        }
+        Err(_) => {
+            let problem = Refusal::Wont(
+                connected
+                    .err()
+                    .map(|error| error.to_string())
+                    .unwrap_or_else(|| "The agent ended before listing sessions".into()),
+            );
+            if acknowledged.try_recv().is_ok() {
+                Err(problem)
+            } else {
+                Ok(CatalogProbe::Unavailable(problem))
+            }
+        }
+    }
 }
 
 async fn discover(
     connection: &ConnectionTo<Agent>,
     cwd: Option<PathBuf>,
-) -> Result<SessionCatalog, Refusal> {
-    let hello = raw_request(
+    acknowledged: oneshot::Sender<()>,
+) -> Result<CatalogProbe, Refusal> {
+    let hello = match raw_request(
         connection,
         "initialize",
         serde_json::to_value(InitializeRequest::new(ProtocolVersion::V1))
             .map_err(|error| Refusal::Wont(error.to_string()))?,
     )
-    .await?;
-    let capabilities = CatalogCapabilities::from_initialize(&hello)?;
+    .await
+    {
+        Ok(hello) => hello,
+        Err(error @ Refusal::Wont(_)) => return Ok(CatalogProbe::Unavailable(error)),
+        Err(error) => return Err(error),
+    };
+    let _ = acknowledged.send(());
+    let catalog = list_sessions(connection, cwd, &hello).await?;
+    Ok(CatalogProbe::Available {
+        catalog,
+        agent_name: hello["agentInfo"]["name"].as_str().map(str::to_owned),
+        agent_version: hello["agentInfo"]["version"].as_str().map(str::to_owned),
+    })
+}
+
+async fn list_sessions(
+    connection: &ConnectionTo<Agent>,
+    cwd: Option<PathBuf>,
+    hello: &Value,
+) -> Result<SessionCatalog, Refusal> {
+    let capabilities = CatalogCapabilities::from_initialize(hello)?;
     let mut catalog = SessionCatalog {
         capabilities,
         sessions: Vec::new(),

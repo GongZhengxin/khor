@@ -12,8 +12,8 @@
 //! it is not written yet (批⑦), and this file is what a reader should
 //! copy nothing from when it is.
 //!
-//! One request at a time, still — but for a terminal's drop, which runs
-//! on a thread of its own (item 71: its × must reach it). Measured on
+//! Serial except for a terminal's drop (item 71: its × must reach it)
+//! and one in-flight, read-only session preview. Measured on
 //! this server, 2026-08-21:
 //! a poll's own service time is ~3ms, but its p99 goes 3.5ms alone →
 //! 70ms with two clients → 107ms with four, because the 35–40ms list
@@ -26,6 +26,22 @@ use std::io::Read;
 use khor_node::Node;
 
 fn main() {
+    // The unoptimized dispatcher can exhaust the Windows executable's
+    // default main-thread stack on the first /devices request. This is
+    // the headless test bridge only. Leave the shipped app unchanged.
+    #[cfg(all(windows, debug_assertions))]
+    std::thread::Builder::new()
+        .name("bridge".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(serve)
+        .expect("start bridge")
+        .join()
+        .expect("bridge failed");
+    #[cfg(not(all(windows, debug_assertions)))]
+    serve();
+}
+
+fn serve() {
     if let Some(code) = khor_commands::console_main_if_requested(|_| {
         // The development bridge serves its own frontend, with no LAN listener.
         eprintln!("{}", khor_catalog::msg::web_face_not_serving());
@@ -65,20 +81,21 @@ fn main() {
         .and_then(|p| p.parse().ok())
         .unwrap_or(1431);
 
+    // Readiness includes successful store/trust initialization. The resident
+    // and the first HTTP request used to race two cold Node constructors:
+    // listening alone did not mean the ordinary root admission was available.
+    // Keep the real lock deadline/refusals; a failed bootstrap must never
+    // advertise an HTTP bridge that is ready to answer devices.
+    let (resident, server) = initialize_bridge(&root, port).expect("initialize bridge");
+
     // The sync pump: without serve, reported rows never refresh and the
     // seen watermark never travels. Own thread, own runtime — the HTTP
     // loop below is synchronous.
-    let serve_root = root.clone();
     std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
         rt.block_on(async {
-            match Node::open(serve_root) {
-                Ok(n) => {
-                    if let Err(e) = n.serve().await {
-                        eprintln!("serve ended: {e}");
-                    }
-                }
-                Err(e) => eprintln!("serve did not start: {e}"),
+            if let Err(e) = resident.serve().await {
+                eprintln!("serve ended: {e}");
             }
         });
     });
@@ -90,7 +107,8 @@ fn main() {
         .build()
         .expect("tokio runtime");
 
-    let server = tiny_http::Server::http(("127.0.0.1", port)).expect("bind loopback");
+    let rt = std::sync::Arc::new(rt);
+    let mut preview: Option<std::thread::JoinHandle<()>> = None;
     println!("bridge listening on 127.0.0.1:{port}");
     for mut req in server.incoming_requests() {
         let url = req.url().trim_start_matches('/').to_owned();
@@ -174,6 +192,25 @@ fn main() {
         let _ = req.as_reader().read_to_string(&mut body);
         let args: serde_json::Value =
             serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+        // Let a second caller reach the real admission lock while a provider
+        // holds a read open. Keep one extra worker at most, sharing the loop's
+        // runtime so a cached ACP reader outlives its first preview.
+        if cmd == "session_import"
+            && args["action"]["kind"] == "preview"
+            && preview.as_ref().is_none_or(|job| job.is_finished())
+        {
+            let (root, rt) = (root.clone(), rt.clone());
+            preview = Some(
+                std::thread::Builder::new()
+                    .name("bridge-preview".into())
+                    .stack_size(8 * 1024 * 1024)
+                    .spawn(move || {
+                        let _ = req.respond(json_response(answered(&rt, &root, &cmd, &args)));
+                    })
+                    .expect("start preview worker"),
+            );
+            continue;
+        }
         // **A drop runs beside the loop** (item 71): one `term_drop`
         // holds its request for as long as its files take to land, and
         // behind it the pill's progress asks and its × waited until
@@ -195,6 +232,18 @@ fn main() {
         }
         let _ = req.respond(json_response(answered(&rt, &root, &cmd, &args)));
     }
+}
+
+/// Bind only after the resident constructor has released its bootstrap lease.
+/// Serving the node does not require reopening it on the background thread.
+fn initialize_bridge(
+    root: &std::path::Path,
+    port: u16,
+) -> Result<(Node, tiny_http::Server), String> {
+    let resident = Node::open(root.to_path_buf())?;
+    let server = tiny_http::Server::http(("127.0.0.1", port))
+        .map_err(|error| format!("bind loopback: {error}"))?;
+    Ok((resident, server))
 }
 
 /// One command's answer. The belt under every handler: a panic in one
@@ -269,4 +318,76 @@ fn with_cors<R: Read>(r: tiny_http::Response<R>) -> tiny_http::Response<R> {
             .parse::<tiny_http::Header>()
             .unwrap(),
     )
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn readiness_requires_bootstrap_and_the_first_devices_read_keeps_its_identity() {
+        let mut nonce = [0u8; 16];
+        getrandom::fill(&mut nonce).unwrap();
+        let scratch = Scratch(std::env::temp_dir().join(format!(
+            "khor-bridge-startup-{}-{nonce:x?}",
+            std::process::id(),
+        )));
+        let initial = Node::open(scratch.0.clone()).unwrap();
+        let identity = initial.device().hex();
+        let anchor = initial.root_state().root;
+        drop(initial);
+
+        // Two real OS fences make ordering deterministic: if HTTP binds
+        // first, this returns the occupied-port error instead of root Busy.
+        // Hold the trust file throughout its unchanged admission deadline.
+        let trust = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(scratch.0.join(".khor/trust-mutation/gate"))
+            .unwrap();
+        trust.lock().unwrap();
+        let occupied = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = occupied.local_addr().unwrap().port();
+        let failure = match initialize_bridge(&scratch.0, port) {
+            Err(error) => error,
+            Ok(_) => panic!("bridge became ready while its trust fence was held"),
+        };
+        assert!(
+            failure.contains("document transfer state busy"),
+            "{failure}"
+        );
+        drop(trust);
+        drop(occupied);
+
+        let (resident, _server) = initialize_bridge(&scratch.0, 0)
+            .expect("released bootstrap must initialize before readiness");
+        assert_eq!(resident.device().hex(), identity);
+        assert_eq!(resident.root_state().root, anchor);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        // The same dispatcher the bridge invokes, on its first call. No
+        // frontend retry, replacement identity, empty rows or mocked Node.
+        let rows: serde_json::Value = serde_json::from_str(
+            &answered(&rt, &scratch.0, "devices", &serde_json::json!({})).unwrap(),
+        )
+        .unwrap();
+        let mine: Vec<_> = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["me"] == true)
+            .collect();
+        assert_eq!(mine.len(), 1);
+        assert_eq!(mine[0]["id"], identity);
+    }
 }

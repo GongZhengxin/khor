@@ -33,7 +33,6 @@ export async function presentHistoryRecord(source:Source,reference:HistoryRecord
  };
  const ref=await completeHistoryRecord(io,reference,signal).catch(cause=>{
   check();if(cause instanceof HistoryReadError)throw cause;
-  // The exporter requires this same complete byte range.
   throw new HistoryRecordBoundaryError('Original record boundaries could not be established',{cause});
  });check();
  const buffered=mediaOnly&&ref.end-ref.start<=8*1024*1024;
@@ -43,7 +42,7 @@ export async function presentHistoryRecord(source:Source,reference:HistoryRecord
   record:(cursor,from)=>{check();return io.record(cursor,from,signal);},
   project:(cursor,start,end,scaffold)=>{check();return io.project(cursor,start,end,scaffold,signal);},
  },'preview',buffered);check();
- if(!prepared||!prepared.projected.complete)throw new Error('这段内容暂无法展开，可导出原始记录');
+ if(!prepared||!prepared.projected.complete)throw new Error('这段内容暂无法展开');
  const entries=ref.item===null?prepared.projected.entries:prepared.projected.entries.filter(entry=>entry.key===`projection:${ref.item}`);
  if(!entries.length&&prepared.projected.entries.length&&ref.item!==null)throw new Error('这段记录没有可显示的内容');
  const expand=async function*(text:string){

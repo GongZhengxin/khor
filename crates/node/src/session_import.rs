@@ -1,28 +1,53 @@
 //! All ACP providers use this catalog and admission path. Reads do not launch
 //! agents; explicit refresh and apply run only at the authenticated source home.
-use crate::{AgentSpec, Node, SessionId};
+use crate::{AgentSpec, KindSurface, Node, SessionId};
 pub use khor_core::session_import::*;
 use khor_core::{ObservationNamespace, recovery::RecoveryExecution};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+mod discovery;
+mod external_owner;
+pub(crate) use discovery::history_command;
+mod stored;
+
+type ImportSources = std::collections::HashMap<(String, String), SessionId>;
+
 const MAX_CACHE: usize = 4 * 1024 * 1024;
 const FRESH_MS: i64 = 60_000;
+
+pub(crate) fn audited_external_source(agent: &str, spec: &AgentSpec) -> bool {
+    external_owner::audited(agent, spec).is_some()
+}
 
 /// Only the shipped, exact upstream launches qualify for an existing native
 /// history reader. A user-defined agent with the same name is not that source.
 pub(crate) fn native_history_agent(spec: &AgentSpec) -> Option<&'static str> {
-    for (registered, native) in [("claude-acp", "claude"), ("codex-acp", "codex")] {
-        let official = crate::agent_registry::KNOWN
-            .iter()
-            .find(|known| known.id == registered)
-            .and_then(|known| known.argv)
-            .and_then(|argv| {
-                AgentSpec::from_argv(&argv.iter().map(|part| part.to_string()).collect::<Vec<_>>())
-            });
+    for (registered, native) in [
+        ("claude-acp", "claude"),
+        ("codex-acp", "codex"),
+        ("dsh", "dsh"),
+    ] {
+        let official = crate::agent_registry::builtin(registered).and_then(|known| known.spec());
         if official.as_ref() == Some(spec) {
             return Some(native);
         }
+    }
+    // Synced registrations retain the argv from the release that created
+    // them. Keep the exact previously shipped pins readable without changing
+    // what will launch, accepting arbitrary package versions or extra flags.
+    if spec.command == "npx"
+        && let [yes, package] = spec.args.as_slice()
+        && yes == "-y"
+    {
+        return match package.as_str() {
+            "@agentclientprotocol/codex-acp@1.7.0" | "@agentclientprotocol/codex-acp@2.2.2" => {
+                Some("codex")
+            }
+            "@agentclientprotocol/claude-agent-acp@0.70.0"
+            | "@agentclientprotocol/claude-agent-acp@0.94.0" => Some("claude"),
+            _ => None,
+        };
     }
     None
 }
@@ -50,6 +75,8 @@ struct Snapshot {
     spec: AgentSpec,
     at_ms: i64,
     catalog: khor_acp::SessionCatalog,
+    #[serde(default)]
+    external_owners: external_owner::Owners,
 }
 fn snapshot_path(root: &Path, agent: &str) -> PathBuf {
     root.join(".khor/import-catalog")
@@ -81,6 +108,84 @@ fn read_snapshot(root: &Path, agent: &str, spec: &AgentSpec) -> Result<Option<Sn
     }
     let snapshot: Snapshot = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
     Ok((snapshot.spec == *spec).then_some(snapshot))
+}
+
+fn external_snapshot(
+    root: &Path,
+    agent: &str,
+    spec: &AgentSpec,
+    require_fresh: bool,
+) -> Result<Option<Snapshot>, String> {
+    let failed = snapshot_path(root, agent).with_extension("failed.json");
+    let no_failure = matches!(std::fs::symlink_metadata(failed), Err(error) if error.kind() == std::io::ErrorKind::NotFound);
+    if external_owner::audited(agent, spec).is_none() || !no_failure {
+        return Ok(None);
+    }
+    let Some(snapshot) = read_snapshot(root, agent, spec)? else {
+        return Ok(None);
+    };
+    let now = crate::live::now_ms();
+    if now < snapshot.at_ms
+        || require_fresh && now - snapshot.at_ms > FRESH_MS
+        || !snapshot.catalog.capabilities.list
+    {
+        return Ok(None);
+    }
+    Ok(Some(snapshot))
+}
+
+/// Read only the immutable registration and native evidence at a recovery
+/// boundary. Never initialize a Node, claim a store or create an identity.
+pub(crate) fn external_recovery_ended(
+    root: &Path,
+    native: &crate::session_content::journal::Identity,
+    expected: &AgentSpec,
+    expected_cwd: &Path,
+    require_fresh: bool,
+    journal_ended: bool,
+) -> Result<bool, String> {
+    let registry = khor_sync::store::read_snapshot::<khor_sync::agents::AgentDoc>(
+        &khor_sync::agents::agents_dir(root),
+        0,
+    )?;
+    let current = registry
+        .get(&native.agent)
+        .or_else(|| crate::agent_registry::builtin(&native.agent).and_then(|agent| agent.spec()));
+    if current.as_ref() != Some(expected) {
+        return Ok(false);
+    }
+    let Some(snapshot) = external_snapshot(root, &native.agent, expected, require_fresh)? else {
+        return Ok(false);
+    };
+    let Some(row) = snapshot
+        .catalog
+        .sessions
+        .iter()
+        .find(|row| row.id == native.native_id && row.archived == Some(false))
+    else {
+        return Ok(false);
+    };
+    let Ok(cwd) = expected_cwd.canonicalize() else {
+        return Ok(false);
+    };
+    if Some(cwd) != row.cwd.canonicalize().ok()
+        || !(snapshot.catalog.capabilities.resume || snapshot.catalog.capabilities.load)
+    {
+        return Ok(false);
+    }
+    if journal_ended {
+        Ok(external_owner::quiescent(
+            root,
+            &native.agent,
+            &snapshot,
+            &native.native_id,
+        ))
+    } else {
+        Ok(
+            external_owner::executions(root, &native.agent, &snapshot).get(&native.native_id)
+                == Some(&RecoveryExecution::Ended),
+        )
+    }
 }
 
 /// Missing lifecycle evidence is never interpreted as a free execution slot.
@@ -143,20 +248,22 @@ impl Node {
         }
     }
 
-    fn import_managed_sources(
-        &self,
-    ) -> Result<std::collections::HashMap<(String, String), SessionId>, String> {
-        self.import_sources(false)
+    fn import_managed_sources(&self) -> Result<ImportSources, String> {
+        // A live terminal match is for display only. It cannot satisfy Apply.
+        self.import_sources(false).map(|(sources, _)| sources)
     }
 
     fn import_sources(
         &self,
         include_watching: bool,
-    ) -> Result<std::collections::HashMap<(String, String), SessionId>, String> {
-        let mut out = std::collections::HashMap::new();
+    ) -> Result<(ImportSources, crate::live::ImportActivity), String> {
+        let mut out = ImportSources::new();
         let roster = self.roster_loaded()?;
-        for view in self.every_session()? {
-            let row = &view.session;
+        // Only local live rows and saved observations carry a native identity.
+        // Reuse one process snapshot for both the row and its running state.
+        let (rows, activity) = self.live.import_rows(|id| roster.doc.entry(id).is_some());
+        let observations = crate::session_content::ObservationKind.rows(self)?;
+        for row in rows.iter().chain(&observations) {
             if row.home != self.device() || !super::listed(&roster.doc, row) {
                 continue;
             }
@@ -188,7 +295,7 @@ impl Node {
                 out.insert((identity.agent, identity.native_id), row.id.clone());
             }
         }
-        Ok(out)
+        Ok((out, activity))
     }
 
     pub(crate) fn import_execution(
@@ -197,14 +304,61 @@ impl Node {
         native: &str,
         running: &std::collections::HashSet<String>,
     ) -> Result<RecoveryExecution, String> {
-        if running.contains(native) {
+        let external = self.external_import_executions(agent)?.remove(native);
+        self.import_execution_with_external(agent, native, running, external)
+    }
+    fn import_execution_with_external(
+        &self,
+        agent: &str,
+        native: &str,
+        running: &std::collections::HashSet<String>,
+        external: Option<RecoveryExecution>,
+    ) -> Result<RecoveryExecution, String> {
+        if running.contains(native) || external == Some(RecoveryExecution::Live) {
             return Ok(RecoveryExecution::Live);
         }
         let identity = self.import_identity(agent, native);
         if self.live.observed_execution_ended(&identity)? {
             return Ok(RecoveryExecution::Ended);
         }
+        if external == Some(RecoveryExecution::Ended)
+            && self.live.external_recovery_unblocked(&identity)?
+        {
+            return Ok(RecoveryExecution::Ended);
+        }
         Ok(RecoveryExecution::Unknown)
+    }
+    fn external_import_executions(
+        &self,
+        agent: &str,
+    ) -> Result<std::collections::BTreeMap<String, RecoveryExecution>, String> {
+        let spec = self.agent_or_refuse(agent)?;
+        let Some(snapshot) = external_snapshot(self.root(), agent, &spec, true)? else {
+            return Ok(Default::default());
+        };
+        if snapshot.external_owners.is_empty() {
+            return Ok(Default::default());
+        }
+        Ok(external_owner::executions(self.root(), agent, &snapshot))
+    }
+    #[cfg(test)]
+    pub(crate) fn external_import_ended(
+        &self,
+        agent: &str,
+        native: &str,
+        expected: &AgentSpec,
+        expected_cwd: &Path,
+    ) -> Result<bool, String> {
+        let identity = self.import_identity(agent, native);
+        Ok(self.live.external_recovery_unblocked(&identity)?
+            && external_recovery_ended(
+                self.root(),
+                &identity,
+                expected,
+                expected_cwd,
+                true,
+                false,
+            )?)
     }
 
     fn import_catalog_here(&self) -> Result<ImportCatalog, String> {
@@ -215,18 +369,20 @@ impl Node {
             agents: Vec::new(),
             rows: Vec::new(),
         };
-        let existing = self.import_sources(true)?;
-        let running = self.live.import_running_ids();
+        let (existing, activity) = self.import_sources(true)?;
         let agents = self.agents()?;
+        let compressed = std::cell::OnceCell::new();
         let mut sources: std::collections::HashMap<(String, String), (usize, i64)> =
             std::collections::HashMap::new();
         for (agent, spec) in &agents {
             let snapshot = read_snapshot(self.root(), agent, spec)?;
             let failure = read_failure(self.root(), agent, spec);
+            let external = self.external_import_executions(agent)?;
             let caps = snapshot
                 .as_ref()
                 .map(|snapshot| snapshot.catalog.capabilities.clone())
                 .unwrap_or_default();
+            let provider = native_history_agent(spec);
             out.agents.push(ImportAgent {
                 agent: agent.clone(),
                 at_ms: failure
@@ -248,12 +404,18 @@ impl Node {
                 resume: caps.resume,
                 fork: caps.fork,
                 archive: caps.archive,
-                read: caps.read || native_history_agent(spec).is_some(),
+                read: caps.read || provider.is_some(),
             });
             let Some(snapshot) = snapshot else {
                 continue;
             };
             let aliases = agent_aliases(agent, spec, &agents);
+            let packed = (provider == Some("codex") && !caps.read).then(|| {
+                compressed.get_or_init(|| {
+                    crate::adaptor::codex::Codex::at(crate::adaptor::codex_home(self.root()))
+                        .compressed_ids()
+                })
+            });
             let signature = serde_json::to_string(spec).map_err(|error| error.to_string())?;
             let fresh =
                 failure.is_none() && now >= snapshot.at_ms && now - snapshot.at_ms <= FRESH_MS;
@@ -268,15 +430,26 @@ impl Node {
                 {
                     continue;
                 }
-                let execution = self.import_execution(agent, &row.id, &running)?;
+                let execution = self.import_execution_with_external(
+                    agent,
+                    &row.id,
+                    &activity.running,
+                    external.get(&row.id).copied(),
+                )?;
                 let (intent, reason) = intent(&caps, &row, execution, fresh);
-                let existing_id = aliases.iter().find_map(|alias| {
-                    existing
-                        .get(&(alias.clone(), row.id.clone()))
-                        .map(|id| id.0.clone())
-                });
+                let existing_id = provider
+                    .and_then(|name| activity.owner(name, &row.id))
+                    .or_else(|| {
+                        aliases
+                            .iter()
+                            .find_map(|alias| existing.get(&(alias.clone(), row.id.clone())))
+                    })
+                    .map(|id| id.0.clone());
                 let candidate = ImportRow {
                     agent: agent.clone(),
+                    preview_on_demand: packed
+                        .is_some_and(|ids| ids.contains(&row.id))
+                        .then_some(true),
                     native_id: row.id,
                     title: row.title.unwrap_or_default(),
                     cwd: row.cwd.display().to_string(),
@@ -347,14 +520,29 @@ impl Node {
         lock.try_lock()
             .map_err(|_| "This source is already refreshing its catalog".to_owned())?;
         let spec = self.agent_or_refuse(agent)?;
-        let command = Self::agent_launch(&spec)?;
-        let catalog = tokio::time::timeout(
-            std::time::Duration::from_secs(28),
-            khor_acp::session_catalog(&command, None),
-        )
-        .await
-        .map_err(|_| "The agent did not finish listing within 28 seconds".to_owned())?
-        .map_err(|error| error.said().to_owned())?;
+        let discovery::Discovery {
+            mut catalog,
+            verified_adapter,
+        } = discovery::Discovery::list(self, &spec).await?;
+        let external_owners = if verified_adapter && catalog.capabilities.list {
+            if let Some(native) = external_owner::audited(agent, &spec) {
+                // The two exact audited upstream pins exclude archived rows
+                // by default. Do not apply this fact to older or custom argv.
+                external_owner::qualify_unarchived(agent, &spec, &mut catalog);
+                let previous = read_snapshot(self.root(), agent, &spec)?;
+                let root = self.root().to_path_buf();
+                let listed = catalog.clone();
+                tokio::task::spawn_blocking(move || {
+                    external_owner::collect(&root, native, &listed, previous.as_ref())
+                })
+                .await
+                .map_err(|error| error.to_string())?
+            } else {
+                Default::default()
+            }
+        } else {
+            Default::default()
+        };
         // Preserve the existing recovery source lookup as well as the richer
         // import snapshot. A fresh catalog never changes a provider identity.
         let answer = if catalog.capabilities.list {
@@ -383,6 +571,7 @@ impl Node {
             spec,
             at_ms: crate::live::now_ms(),
             catalog,
+            external_owners,
         };
         let bytes = serde_json::to_vec(&snapshot).map_err(|error| error.to_string())?;
         if bytes.len() > MAX_CACHE {
@@ -497,6 +686,12 @@ impl Node {
                 }
                 if !Path::new(&row.cwd).is_dir() {
                     return Err("The recorded session directory is unavailable".into());
+                }
+                if requested == ImportIntent::Import
+                    && self.import_execution(&agent, &native_id, &self.live.import_running_ids())?
+                        != RecoveryExecution::Ended
+                {
+                    return Err("The original execution is no longer confirmed ended".into());
                 }
                 crate::live::write_whole(&request_path, &fingerprint)?;
                 let id = if requested == ImportIntent::Import {
@@ -649,6 +844,33 @@ mod tests {
     }
 
     #[test]
+    fn session_import_keeps_shipped_pins_but_not_custom_launches() {
+        let launch = |package: &str| {
+            AgentSpec::from_argv(&["npx".into(), "-y".into(), package.into()]).unwrap()
+        };
+        for (package, provider) in [
+            ("@agentclientprotocol/codex-acp@1.7.0", "codex"),
+            ("@agentclientprotocol/codex-acp@2.2.2", "codex"),
+            ("@agentclientprotocol/codex-acp@2.13.0", "codex"),
+            ("@agentclientprotocol/claude-agent-acp@0.70.0", "claude"),
+            ("@agentclientprotocol/claude-agent-acp@0.94.0", "claude"),
+            ("@agentclientprotocol/claude-agent-acp@0.115.0", "claude"),
+        ] {
+            let mut spec = launch(package);
+            assert_eq!(native_history_agent(&spec), Some(provider));
+            spec.args.push("--profile=other".into());
+            assert_eq!(native_history_agent(&spec), None);
+        }
+        for package in [
+            "@agentclientprotocol/codex-acp@latest",
+            "@agentclientprotocol/codex-acp@2.2.20",
+            "@other/codex-acp@2.2.2",
+        ] {
+            assert_eq!(native_history_agent(&launch(package)), None);
+        }
+    }
+
+    #[test]
     fn session_import_catalog_keeps_existing_full_id_without_merging_same_titles() {
         let root = tempfile::tempdir().unwrap();
         let node = Node::open(root.path().to_path_buf()).unwrap();
@@ -666,6 +888,7 @@ mod tests {
             rows[2].id = "archived".into();
             rows[2].archived = Some(true);
             let snapshot = Snapshot {
+                external_owners: Default::default(),
                 spec: spec.clone(),
                 at_ms,
                 catalog: khor_acp::SessionCatalog {
@@ -719,10 +942,8 @@ mod tests {
     async fn session_import_native_history_fallback_never_launches_or_controls_the_source() {
         let root = tempfile::tempdir().unwrap();
         let node = Node::open_hosting(root.path().to_path_buf(), "native-history", true).unwrap();
-        let argv = crate::agent_registry::builtin("claude-acp")
-            .unwrap()
-            .argv
-            .unwrap();
+        // A synced installation keeps the launch pinned at registration.
+        let argv = ["npx", "-y", "@agentclientprotocol/claude-agent-acp@0.70.0"];
         node.register_agent(
             "qualified-alias",
             &argv.iter().map(|part| part.to_string()).collect::<Vec<_>>(),
@@ -755,6 +976,7 @@ mod tests {
         let mut row = record();
         row.id = native.into();
         let snapshot = Snapshot {
+            external_owners: Default::default(),
             spec,
             at_ms: crate::live::now_ms(),
             catalog: khor_acp::SessionCatalog {
@@ -953,6 +1175,7 @@ mod tests {
             args: Vec::new(),
         };
         let snapshot = Snapshot {
+            external_owners: Default::default(),
             spec: spec.clone(),
             at_ms: 1,
             catalog: khor_acp::SessionCatalog {
@@ -1000,6 +1223,7 @@ mod tests {
         record.import_spec = Some(spec.clone());
         let id = node.register_observation(record).unwrap();
         let snapshot = Snapshot {
+            external_owners: Default::default(),
             spec,
             at_ms: crate::live::now_ms(),
             catalog: khor_acp::SessionCatalog {

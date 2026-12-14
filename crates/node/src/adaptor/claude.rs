@@ -41,6 +41,10 @@ struct StatusFile {
     status_updated_at: Option<i64>,
     #[serde(default)]
     updated_at: Option<i64>,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    entrypoint: Option<String>,
 }
 
 impl StatusFile {
@@ -189,9 +193,69 @@ pub struct Claude {
     root: PathBuf,
 }
 
+pub(crate) struct ExternalSession {
+    pub(crate) native_id: String,
+    pub(crate) pid: u32,
+    pub(crate) cwd: PathBuf,
+    pub(crate) started_ms: i64,
+}
+
 impl Claude {
     pub fn at(root: PathBuf) -> Claude {
         Claude { root }
+    }
+
+    /// Exact native registrations, independently of display-state vocabulary.
+    /// A foreground without `status` still owns its conversation. Any partial
+    /// or unreadable directory scan cannot establish another owner's absence.
+    pub(crate) fn external_sessions(&self) -> Result<Vec<ExternalSession>, String> {
+        let mut sessions = Vec::new();
+        let entries = std::fs::read_dir(self.sessions_dir()).map_err(|e| e.to_string())?;
+        for (index, entry) in entries.enumerate() {
+            if index >= 4096 {
+                return Err("Too many Claude foreground registrations".into());
+            }
+            let path = entry.map_err(|e| e.to_string())?.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("json") {
+                continue;
+            }
+            let pid: u32 = path
+                .file_stem()
+                .and_then(|value| value.to_str())
+                .ok_or("Invalid Claude foreground filename")?
+                .parse()
+                .map_err(|_| "Invalid Claude foreground PID")?;
+            let metadata = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+            if !metadata.is_file() || metadata.len() > 64 * 1024 {
+                return Err("Invalid Claude foreground registration".into());
+            }
+            let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+            if bytes.len() > 64 * 1024 {
+                return Err("Oversized Claude foreground registration".into());
+            }
+            let registration: StatusFile =
+                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            if registration.pid != pid
+                || registration.session_id.is_empty()
+                || registration.started_at <= 0
+                || registration.kind.as_deref() != Some("interactive")
+                || registration.entrypoint.as_deref() != Some("sdk-cli")
+            {
+                return Err("Unverifiable Claude foreground registration".into());
+            }
+            let cwd = registration
+                .cwd
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .ok_or("Missing Claude foreground directory")?;
+            sessions.push(ExternalSession {
+                native_id: registration.session_id,
+                pid,
+                cwd,
+                started_ms: registration.started_at,
+            });
+        }
+        Ok(sessions)
     }
 
     fn sessions_dir(&self) -> PathBuf {
@@ -327,6 +391,35 @@ impl Claude {
         cwd_in(&self.transcript_path(leaf)?.0)
     }
 
+    pub(crate) fn stored_sessions(&self) -> Vec<khor_acp::CatalogSession> {
+        let mut rows = Vec::new();
+        let Ok(projects) = std::fs::read_dir(self.projects_dir()) else {
+            return rows;
+        };
+        for project in projects.flatten() {
+            let Ok(entries) = std::fs::read_dir(project.path()) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|extension| extension.to_str()) != Some("jsonl") {
+                    continue;
+                }
+                let Some(id) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                    continue;
+                };
+                rows.push(khor_acp::CatalogSession {
+                    id: id.to_owned(),
+                    cwd: cwd_in(&path).map(PathBuf::from).unwrap_or_default(),
+                    title: read_ai_title(&path),
+                    updated_at: super::modified_at(&path),
+                    archived: None,
+                });
+            }
+        }
+        rows
+    }
+
     /// **Every directory this vendor remembers working in**, for the
     /// wizard's 「常去的地方」 (`khor_node::place`). One entry per
     /// project directory: `(cwd, how many transcripts it holds, when
@@ -419,10 +512,7 @@ impl Claude {
     /// may earn one later.
     pub fn ai_title(&self, leaf: &str) -> Option<String> {
         use std::collections::HashMap;
-        use std::io::{BufRead, BufReader};
         use std::sync::{Mutex, OnceLock};
-        /// The worst first-occurrence seen was 130. See above.
-        const MAX_LINES: usize = 256;
         type Cache = HashMap<PathBuf, (std::time::SystemTime, Option<String>)>;
         static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
         let (path, mtime) = self.transcript_path(leaf)?;
@@ -434,26 +524,7 @@ impl Claude {
                 return title.clone();
             }
         }
-        let found = std::fs::File::open(&path).ok().and_then(|f| {
-            BufReader::new(f)
-                .lines()
-                .take(MAX_LINES)
-                .map_while(Result::ok)
-                .find_map(|l| {
-                    // Cheap reject before parsing: most of these lines
-                    // are large assistant messages, and parsing 256 of
-                    // them per row per poll is the cost this avoids.
-                    if !l.contains("\"ai-title\"") {
-                        return None;
-                    }
-                    let v: serde_json::Value = serde_json::from_str(&l).ok()?;
-                    if v.get("type")?.as_str()? != "ai-title" {
-                        return None;
-                    }
-                    let t = v.get("aiTitle")?.as_str()?.trim();
-                    (!t.is_empty()).then(|| t.to_owned())
-                })
-        });
+        let found = read_ai_title(&path);
         cache.lock().unwrap().insert(path, (mtime, found.clone()));
         found
     }
@@ -1855,4 +1926,31 @@ mod tests {
             "the surviving row stands for every live process of that session"
         );
     }
+}
+
+/// Shared title reader for live row metadata and read-only stored discovery.
+fn read_ai_title(path: &Path) -> Option<String> {
+    use std::io::{BufRead, BufReader};
+    /// The worst first-occurrence seen was 130. See `Claude::ai_title`.
+    const MAX_LINES: usize = 256;
+    std::fs::File::open(path).ok().and_then(|f| {
+        BufReader::new(f)
+            .lines()
+            .take(MAX_LINES)
+            .map_while(Result::ok)
+            .find_map(|l| {
+                // Cheap reject before parsing: most of these lines
+                // are large assistant messages, and parsing 256 of
+                // them per row per poll is the cost this avoids.
+                if !l.contains("\"ai-title\"") {
+                    return None;
+                }
+                let v: serde_json::Value = serde_json::from_str(&l).ok()?;
+                if v.get("type")?.as_str()? != "ai-title" {
+                    return None;
+                }
+                let t = v.get("aiTitle")?.as_str()?.trim();
+                (!t.is_empty()).then(|| t.to_owned())
+            })
+    })
 }

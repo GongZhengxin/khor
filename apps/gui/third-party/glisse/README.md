@@ -11,6 +11,8 @@ Khor supplies shared type/accent tokens and accessible foreground/fill mappings 
 
 Glisse selects native filtering or WebGL by browser and backdrop. It still performs its own drawing and caching. Browser timings are measured observations, not physical-device GPU/frame-rate or energy guarantees.
 
+The Sidebar adapter keeps material in its decorative backing, separate from the reading viewport. Its header, backing and controls inherit the global refraction policy; they must never turn refraction on beneath the native-frosting policy. Collapsed panels and the native Sequoia material path retain their local off switch. The public Sidebar inset is bound to Khor's shared gap token, including native titlebar geometry.
+
 ## Shared Combobox extension (2026-12-09)
 
 `combobox.js` is adapted from the pinned Glisse1.0.2 Combobox and spring source, under the included MIT license. Its typed application boundary is `src/components/ui/combobox.tsx`; all ChoiceField entities, machine/launch/model choices, directory completions, SSH suggestions and content-address machine choices use that one implementation. It imports public SDK Input/Glass, so material/refraction remain with the installed package. It does not duplicate the optical renderer or add a dependency patch/install hook.
@@ -22,3 +24,9 @@ Before upgrading Glisse, compare the component and spring against upstream again
 The exit phase retains the last filtered candidate rows until the upstream spring finishes. Committing a value resets the field query, but must not expand the departing surface back to the full catalog. Stable option IDs use item values across caller rerenders. `quota-register-ui` exercises the filtered provider exit and immediate Menu-to-Combobox focus transition.
 
 `embedded` is the single-line field mode for an existing address capsule. It keeps the same native input ref, events, ARIA relation, completions and menu controller, but does not mount a second SDK Input/Glass surface. The parent owns material and height; the portaled menu still owns its SDK Glass. PathField's inPill and the corresponding machine selector use this mode. Standalone fields retain the default SDK Input. `embedded-path-ui` checks both materials and interactions in the actual App; `content-path-combobox` retains the isolated candidate ownership check.
+
+## Context menu long press
+
+With Glisse 1.0.2 a long press can end on the menu portal. Its trigger then swallows the next deliberate tap on the same row for up to 1.5 seconds. The shared Vite configuration clears that stale guard at the next primary pointer down. This in-memory change is restricted to the SHA-256 of the pinned ESM entry and leaves the installed package and renderer untouched.
+
+When upgrading, retest a real touch hold, copy, and immediate tap of the original session and workspace rows with the Lab `menu-activation` check. Remove the transform and its optimizer exclusion when upstream handles both the release and the new press.

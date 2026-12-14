@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 // Fixed UI facts and controlled external IO. No Node execution qualification,
 // idempotency/reservation algorithm, canonical parser or replacement IDB owner.
-export const recoveryActionCases = ['offer-and-same-sid-rebind', 'idb-retries-and-shared-pages', 'directory-required-shell', 'terminal-owner-transfer', 'automatic-entry-and-later-exit', 'initial-terminal-connect-recovers', 'initial-terminal-connect-cancelled', 'initial-terminal-refused', 'foreground-metadata-failure', 'retained-remote-ended-shell', 'remote-ended-metadata-failure'];
+export const recoveryActionCases = ['offer-and-same-sid-rebind', 'idb-retries-and-shared-pages', 'directory-required-shell', 'terminal-owner-transfer', 'automatic-entry-and-later-exit', 'initial-terminal-connect-recovers', 'initial-terminal-connect-cancelled', 'initial-terminal-refused', 'foreground-metadata-failure', 'retained-remote-ended-shell', 'released-ended-shell', 'remote-ended-metadata-failure'];
 export const usesRecoveryClock = scenario => scenario !== 'directory-required-shell';
 
 export async function advanceRecoveryClock(page, milliseconds) {
@@ -179,6 +179,18 @@ export async function exerciseRecoveryActions(scenario,page,helpers) {
   const A='a'.repeat(64),B='b'.repeat(64);
   const publicCalls=cmd=>calls(page,cmd);
   const heldAction=async(label)=>{const index=await page.evaluate(()=>window.__recoveryWire.actions.length);await page.evaluate(()=>{window.__recoveryWire.holdAction=true;});const w=await words(page);await action(page,label??w.join);await until(()=>page.evaluate(index=>window.__recoveryWire.actions.length===index+1,index),'explicit action reached controlled IO');return index;};
+  if(scenario==='released-ended-shell') {
+    await newTerminal(page);
+    // The host can lose its control pipe a poll before the final exit arrives.
+    await page.evaluate(()=>window.__recoveryProbe.patch({can_control:false,attachable:false,hosted:false}));
+    await advanceUntil(page,async()=>(await publicCalls('term_leave')).length===1,'the lost terminal released its lease');
+    await page.evaluate(()=>window.__recoveryProbe.patch({dead:true,word:'failed',ended:{exit:1}}));
+    await advanceUntil(page,async()=>await page.locator('[data-term-ended-why]').isVisible(),'an unmounted terminal reads the ended page');
+    assert.equal((await publicCalls('term_open')).length,1,'a stale tab cannot reopen a dead terminal');
+    assert.equal((await publicCalls('term_ended')).length,1);
+    assert.equal(await page.locator('[data-kept-terminal=alpha]').count(),0);
+    return;
+  }
   if(scenario==='retained-remote-ended-shell') {
     await page.evaluate(B=>{
       window.__recoveryWire.termHome=B;
@@ -192,7 +204,8 @@ export async function exerciseRecoveryActions(scenario,page,helpers) {
       const wire=window.__recoveryWire;
       wire.failEnded=true;
       window.__recoveryProbe.patch({dead:true,word:'failed',attachable:false,hosted:false,mux:false,ended:null,at_ms:2});
-      for(const wait of wire.waits)if(!wait.done){wait.done=true;wait.resolve({bytes:btoa('FINAL REMOTE OUTPUT\r\n'),seq:wait.seq+1,gone:true,reset:false,stall:null});}
+      const lastLine='FINAL REMOTE OUTPUT'.padEnd(box.__xterm.cols,'=');
+      for(const wait of wire.waits)if(!wait.done){wait.done=true;wait.resolve({bytes:btoa(lastLine+'\r\n'),seq:wait.seq+1,gone:true,reset:false,stall:null});}
     });
     await advanceUntil(page,()=>page.evaluate(()=>{
       const box=document.querySelector('[data-terminal]');
@@ -206,6 +219,11 @@ export async function exerciseRecoveryActions(scenario,page,helpers) {
     });
     assert.deepEqual(retained,{sameNode:true,sameTerminal:true,active:true},'remote death with no local ended metadata retains the same displayed terminal');
     assert.equal(await page.locator('[data-kept-terminal=alpha][data-active] [data-terminal]').isVisible(),true);
+    const terminal=page.locator('[data-kept-terminal=alpha][data-active]');
+    const status=await terminal.locator('[data-term-over]').boundingBox();
+    const screen=await terminal.locator('.xterm-screen').boundingBox();
+    assert.ok(status && screen && status.height>0 && screen.height>0 && status.y+status.height<=screen.y,
+      'the ended status must leave the entire first line readable');
     assert.equal((await publicCalls('term_ended')).length,0,'an offline history fetch cannot displace an already retained terminal');
     assert.equal((await publicCalls('term_open')).length,1,'retention does not attach again after the host ended');
     // A cold dead mux row has no retained terminal. It must use the ended

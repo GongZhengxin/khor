@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import {checkSettingsNavigationGuards} from './settings-navigation-guard-checks.mjs';
 
 /** Real settings Sidebar + page Toolbar, inline editing and local storage. */
 export async function checkSettingsLayout(browser,{port,report,width=1280,theme='dark',engine}) {
@@ -8,7 +9,8 @@ export async function checkSettingsLayout(browser,{port,report,width=1280,theme=
  const page=await context.newPage(),errors=[],evidence={};page.setDefaultTimeout(12000);
  page.on('pageerror',error=>errors.push(String(error.stack??error)));
  const environment={platform:mobile?'ios':'desktop',theme,material:'frost',opacity:60,background:theme,keyboard:0,safeTop:0,safeBottom:0};
- const back=()=>page.locator('[data-more-back]:visible').click();
+ // Glisse can retain a painted, inert copy during a press transition.
+ const back=()=>page.getByRole('button').and(page.locator('[data-more-back]')).click();
  const api=command=>page.evaluate(async command=>(await fetch('/api/'+command,{method:'POST',body:'{}'})).json(),command);
  const showCategories=async()=>{if(mobile&&!await page.locator('[data-settings-navigation]:visible').count())await back();};
  const exitSettings=async()=>{await showCategories();await page.getByRole('tab',{name:'机器',exact:true}).click();};
@@ -91,6 +93,7 @@ export async function checkSettingsLayout(browser,{port,report,width=1280,theme=
   }
   await exitSettings();await page.locator('[data-settings-shell]').waitFor({state:'detached'});
   if(!mobile)assert.equal(await page.locator('[data-app-sidebar]:visible').getAttribute('aria-hidden'),null,'Leaving settings restores the app sidebar');
+  evidence.navigationGuards=await checkSettingsNavigationGuards(page,{mobile,width});
  }catch(error){errors.push(String(error.stack??error));await page.screenshot({path:path.join(report,name+'-failure.png')}).catch(()=>{});}
  finally{await context.close();}
  return {name,evidence,errors,passed:errors.length===0};

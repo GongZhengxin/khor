@@ -9,6 +9,18 @@
 
 ## 一、什么必须走 token
 
+`npm run frontend-async-lifecycle` 在真实生产模块和组件、受控 transport／hook 调度边界检查启动存储拒绝、取消后的迟到回执、账户能力失败重试和目录版本乱序；接入 unit，不声称浏览器绘制或原生验收。`npm run scroll-owner-lifecycle` 在真实 Glisse ScrollArea 上计量正文更新不得重复发现未变化的标题所有者，并检查真实标题 resize、逻辑前置内容和替换视口；接入 glisse-ui。均保留结果 JSON。
+
+`npm run deck-contact-lifecycle`（`node scripts/check-deck-contact-lifecycle.mjs`）使用真实 DeckBand／React／门户浮层，在 Chromium、WebKit 的顶部会话身份和底部文件甲板检查控件外结束、两种 touchstart／pointerdown 顺序、所属／无关手指、未知接触消失、捕获取得／释放异常、失焦、离页、Escape、捕获丢失和卸载。主动切换、新建、全部只提交一次，取消和重复结束不产生动作；Chromium另用CDP真实触摸。捕获异常与事件顺序为受控注入，WebKit不冒充物理iPhone。加入 session-navigation-ui 和 test:interaction，证据通过 DECK_CONTACT_OUT 保留。
+
+`LAB_CHECKS=frontend-maturity node dev/lab/check-app.mjs` 复用 `LAB_BUNDLE`／`LAB_REPORT`：完整 App 在 Chromium／WebKit 检查设置外部导航的草稿决定（取消不得产生半次路由或标签写入），以及导入预览始终保留一个发现实例、返回手势中间与取消／完成时的机器、过滤、勾选及 DOM 所有者。触摸事件检查不代替物理 iPhone 手势合成与惯性验收。`npm run atlas` 的 retained 场景另外计量 1／4／12 个真实 WebGL terminal 共享同一 atlas 时的 clear、模型和 refresh 调用量；没有字体而跳过不作通过。
+
+`node scripts/check-menu-release.mjs` 是 `glisse-ui` 的公共菜单手势门：鼠标、触控、键盘、关闭后卸载、异步拒绝、取消、内嵌表单和下一次主动点击。`LAB_CHECKS=menu-activation node dev/lab/check-app.mjs` 在正式 App 复验复制 ID／复制目录路径不打开背后列表行，沿用 `LAB_BUNDLE`／`LAB_REPORT`；iPhone 上的真实长按及兼容事件合成另做真机验收。
+
+`LAB_CHECKS=scroll-edge-ground node dev/lab/check-app.mjs` 检查正式 App 的顶部渐隐截图像素、真实滚动视口与范围，以及全局原生磨砂策略；覆盖深浅主题、宽窄屏和两种浏览器，沿用 `LAB_BUNDLE` 和 `LAB_REPORT`。
+
+`LAB_CHECKS=session-read-errors node dev/lab/check-app.mjs` 检查正式 App 的锁忙／连接失败分类、最近成功列表保留、跨页状态归属与恢复；不是另一份轮询模拟。沿用 `LAB_BUNDLE` 和 `LAB_REPORT`。
+
 `node scripts/check-lab-local-reads.mjs` 验证可选本机只读 Lab 数据源的读取白名单、凭据隔离、并发合并、缓存、进程查询范围及错误，不连接真实账号；已纳入 unit 入口。真实数据仅由可信 runtime 开启，普通夹具验收保持隔离。
 
 `node scripts/check-attachment-paths.mjs` 检查 GUI 与 Khor 持久附件路径格式的往返及普通正文保留；已纳入 unit 入口。`LAB_CHECKS=sent-attachments node dev/lab/check-app.mjs` 使用既有 `LAB_BUNDLE`／`LAB_REPORT` 检查真实发送、叠片归属、展开位置、键盘、草稿预览与原文件打开，默认完整 App 检查也运行。开发阶段只针对本次附件链路冒烟。
@@ -872,7 +884,7 @@ The same workspace-content UI gate projects native navigation events through the
 
 - `npm run khor-conversations-ui`：真实新建页与MachineChat，覆盖空/手工标题、创建丢响应原token重试、多会话历史及Stop归属、智能体自有命令补全/执行经对应Pi，不调用Khor CLI，命令全量替换/清空与输入提示，Chromium与WebKit在CI运行。 第六轮另验两会话分别输入未发送文本，真实 page.reload 后逐一恢复；内存Map旧实现已有效重现为空。
 
-- `npm run list-scroll-ui`：正式 ListPane、SideList、scroll-edge 与下拉刷新。合成触摸验证原生纵向滚动开始后不夺回、反向时滚动层及几何稳定、系统取消不刷新，真实横向置顶/删除入口与下拉释放保留。Chromium/WebKit 边界证据不冒充 iPhone 连续拖动与滚动条实机验收。远端开发设 `KHOR_TEST_CHROME=1` 复用已有 Chrome；标准 CI 仍用锁定 Chromium。
+- `npm run list-scroll-ui`：正式 ListPane、SideList、scroll-edge 与下拉刷新。虚拟列表的 Home、End、上下移动同时验证真实焦点和固定标题／底部留白之间的完整可见位置；原有中段刷新、重排和过滤的阅读锚点断言保留。合成触摸验证原生纵向滚动开始后不夺回、反向时滚动层及几何稳定、系统取消不刷新，真实横向置顶/删除入口与下拉释放保留。Chromium/WebKit 边界证据不冒充 iPhone 连续拖动与滚动条实机验收。远端开发设 `KHOR_TEST_CHROME=1` 复用已有 Chrome；标准 CI 仍用锁定 Chromium。
 
 - `npm run new-session-choices`：新建偏好的每机器目录与启动方式、重开恢复、GUI/TUI与预设稳定ID、MRU顺序、编辑时不重排、存储失败与坏数据。已纳入 `test:unit`；页面机器切换和显式工作区参数另由真实组件回归覆盖。
 
@@ -1028,9 +1040,10 @@ The local expansion gate also hit-tests every New row against adjacent header co
 
 
 - `npm run session-import`：会话导入的正式来源模型与传输所有者。验证完整身份、可继续／只读／已导入路由、独立分支、最近时间排序、同名工作区不合并、安装清单的精确 ID、同来源查询合并、跨机器独立请求、错误来源拒绝，以及消息摘要排除思考／工具内容并遵循实际消息边界。
+- `npm run session-import-environment` 运行正式 App、Rust bridge 与独立临时用户目录。覆盖空环境、只有历史、CLI 无 npx、ACP 列举与只读能力、手动登记的非内置智能体。检查发现、逐条预览、批量只读导入、重启重读及防止重复导入。只生成模拟历史和命令行程序，禁止拦截接口填充发现结果。依赖当前构建的 dist、debug 下的 khor 和 bridge 及 Playwright Chromium。
 - `CHECK_OUT=<私有证据目录> npm run session-import-ui`：正式 App 的侧栏导入，在1200/390/320宽度与深浅主题验证进入不新建任务标签、机器选择、All／当前智能体及菜单底部计数一致、第三行独立刷新、图标分段与搜索、按目录折叠／最近平铺、同名条目、唯一只读预览且无输入区、不导入或接管、窄屏返回保留查询、跨筛选批量选择、导入转换当前预览标签、运行中只读且不隐式分支、失败反馈、离线不展示旧发现、2000条会话虚拟滚动和实际控件的 branch 同款材质。使用现有本地 App Lab 的 `data=fixture`，不读真实账号、不启动智能体、不自起构建。后端对应的 `session_import::tests`、`observation_read::tests`、ACP `session_catalog` 与 shared GUI `command_tables` 由远端 builder 运行。本轮未运行完整发行验证。
 
-- `CHECK_OUT=<私有证据目录> npm run new-session-sidebar`：使用现有本地 App Lab 的隔离夹具，验证侧栏配置不创建空标签、取消保留原标签、标题行图标分段、机器／目录／启动／名称／高级／创建的顺序、名称传参与重试令牌、空名称和预设回退、IME 不误提交、GUI／Terminal 启动方式分组、MCP 校验及仅当前智能体读取能力。验证机器菜单左侧固定勾选栏与右侧元数据、操作组无勾选缩进、GUI 仅可用检测项且无命令管理、地址栏同高的字段、深浅主题的补全菜单厚磨砂和 portaled 目录选择、成功后才打开正式身份。fixture 只生成内存回执与隔离终端，不执行真实命令；不能替代下个 RC 的真机创建／登录验证。
+- `CHECK_OUT=<私有证据目录> npm run new-session-sidebar`：使用现有本地 App Lab 的隔离夹具，验证侧栏配置不创建空标签、取消保留原标签、标题行图标分段、机器／目录／启动／名称／高级／创建的顺序、名称传参与重试令牌、空名称和预设回退、IME 不误提交、GUI／Terminal 启动方式分组、MCP 校验及仅当前智能体读取能力。验证机器菜单左侧固定勾选栏与右侧元数据、操作组无勾选缩进、GUI 保留明确登记的任意 ACP 项、未安装默认项不冒充可用、且无命令管理、地址栏同高的字段、深浅主题的补全菜单厚磨砂和 portaled 目录选择、成功后才打开正式身份。fixture 只生成内存回执与隔离终端，不执行真实命令；不能替代下个 RC 的真机创建／登录验证。
 
 - `CHECK_OUT=<私有证据目录> npm run machine-add-ui`：实际 App Lab 的1200／390机器添加页面。SSH 主机可见、宽于端口、无横向溢出，数字端口过滤及认证切换后表单保留；本机配对字段只读且只有框内复制、复制后勾选并恢复、加入网络仍可输入。剪贴板为浏览器内测试替身，不覆盖系统剪贴板；不提交 SSH 连接或安装任务。
 - `CHECK_OUT=<私有证据目录> npm run subscription-discovery-ui`：现有 App Lab 的1200／390／320宽度下，额度 ＋ 直接显示识别到的订阅；验证默认本机及具体机器筛选、机器＋厂商头像、搜索与手动连接后返回的筛选保持、机器／刷新／搜索／登记同高、独立动作居中、刷新／搜索的实际 SVG 与会话导入逐档等大、搜索展开／聚焦／Escape 清空收起、未登记默认名称及识别／登记共用表单字段、唯一滚动所有者、重新识别、失败不假装零结果、切换机器后的迟到回复隔离、选择及保存前返回零写入、保存失败保留／重试、已添加只读打开和同 ID 重复导入、不新增任务标签／Modal。仅隔离夹具，不读取实际订阅凭据；完整原生验证留到 RC。
@@ -1062,3 +1075,20 @@ The local expansion gate also hit-tests every New row against adjacent header co
 
 - npm run glisse-inventory：静态 JSX 迁移清单，按组件／来源统计调用点；加 `-- --json` 输出完整位置。它不证明运行时覆盖或交互正确。
 - LAB_ORIGIN=<冻结版 Lab> LAB_REPORT=<私有证据目录> npm run legacy-deck-flow：保留迁移早期甲板新建页的历史回归，用对应冻结版本检查嵌套搜索遮挡、IME、字段和甲板几何。现行新建已进入侧栏，此历史检查不作为现行验收；当前交互使用 new-session-sidebar、content-path-combobox 和 glisse-ui 的相应检查。
+
+
+`npm run mermaid-lifecycle`（`node scripts/check-mermaid-lifecycle.mjs`）用生产 MermaidBlock／串行资源所有者，控制库绘制回执，在两引擎检查并发同源合并、离开后排队取消、64项与8MiB UTF-16 payload缓存驱逐、当前结果复用、主题和SVG清理。加入md；原有check-md继续使用真实Mermaid检查关闭围栏、颜色与内容安全，库替身不代替实际布局性能。MERMAID_LIFECYCLE_OUT保存结果。缓存预算包括主题／源码key与SVG文本，不等于DOM／GPU或进程RSS上限；已经开始的库绘制不强行中断。
+
+`CHECK_OUT=<private-report> npm run windows-browse-ui` checks production FilesPane and PopupButton in Chromium/WebKit at390/1200, light/dark: canonical Windows directory/file navigation, parent paths, and36 long branch choices with no label overflow or overlapping rows. IO is fixture-backed; real Windows list_dir and installer lookup tests run in khor-node.
+
+This check is part of the normal Quality GUI interaction group. The native desktop matrix also runs `agent_fleet::`, `files::tests` and `session_import::stored::`, including isolated desktop-history discovery, preview and read-only admission with no CLI installed and unchanged source bytes.
+
+`REGISTERED_ACP_ONLY=1 QUALITY_ENGINES=chromium,webkit npm run khor-conversations-ui` checks the production NewSessionPage with two explicitly configured ACP routes absent from installer inventory, including colliding display labels, exact initialize/create identities and an unconfigured default excluded. `npm run acp-setup` covers choice/recents identity; `agents::tests::explicit_acp_routes_are_distinct_from_shipped_installation_defaults` checks the authoritative registration fact without starting an agent.
+
+`npm run frontend-async-lifecycle` also runs `check-shell-readings.mjs`, `check-shell-navigation.mjs` and `check-update-preparation-lifecycle.mjs` (Node 22.19+). Production hooks/commands/controllers use controlled transport, scheduling and native reply boundaries: stale read/refresh rejection, latest-focus announcement, bounded timers, whole-command editor admission, delayed navigation ownership, and update nonce isolation. Each script accepts `--legacy` for its fixed RC43 baseline reproduction. These checks do not establish native rendering, GPU performance, installed multiwindow updates or physical iPhone behavior; the executable and manual candidate checklist is in `docs/code-quality/RC43-FRONTEND-ACCEPTANCE.md`.
+
+`check-session-link-routing.mjs` now executes the production SessionLinkScope and composer-handoff events rather than matching the removed App.sessionHome callback. Its nine checks preserve exact file/URL/line and session identity, ShowFile source-machine ownership, independent workspace/retained scopes and current-directory ownership; `--drop-session` is an in-memory negative control that must fail. It also runs under frontend-async-lifecycle. TypeScript is the existing GUI devDependency; native navigation remains separately verified.
+
+`npm run acp-independent -- <private-manifest.json> inspect` 检查隔离智能体的 ACP 握手和会话列表。用 `preview` 验证只读回放。`continue` 仅适用于已获授权且已确认原宿主退出的可丢弃会话，会实际发送请求。此项须单独执行，凭据、历史和结果保存在私有目录。完整步骤见 [ACP 验收说明](../../code-quality/RC43-ACP-ACCEPTANCE.md)。
+
+`npm run acp -- --startup-only` 与完整的 `npm run acp` 在 1482 和 390 像素宽度运行完整应用。空白会话只有认证方式声明时，不显示启动记录、登录失败或原始消息导出。明确认证失败时保留原草稿、显示错误且不发送消息。重试登录成功后清除错误，在同一会话发送一次并核对历史。测试使用模拟传输回执，厂商账号登录单独验收。

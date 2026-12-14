@@ -423,6 +423,25 @@ mod tests {
     }
 
     #[test]
+    fn startup_session_metadata_is_not_a_message_or_an_export_warning() {
+        let mut file = tempfile::tempfile().unwrap();
+        for key in ["id", "session_id"] {
+            let meta = json!({"type":"session_meta","payload":{
+                (key):"session", "cwd":"/work",
+                "dynamic_tools":vec!["tool description".repeat(34); 140]
+            }});
+            writeln!(file, "{meta}").unwrap();
+        }
+        let raw = prepare_read(&mut file, "src", None, false, &|| false).unwrap();
+        let window = NativeWindow::legacy(raw);
+        window.validate().unwrap();
+        assert_eq!(window.hidden.len(), 2);
+        assert!(!codex::is_replay_metadata(
+            &json!({"type":"session_meta","payload":{}})
+        ));
+    }
+
+    #[test]
     fn legacy_complete_metadata_is_hidden_while_unknown_giant_records_remain_readable() {
         let mut file = tempfile::tempfile().unwrap();
         let private = line_of_size(

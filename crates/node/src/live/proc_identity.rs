@@ -3,6 +3,27 @@
 //! from a PID alone. Failure/permission/namespace ambiguity remains Unknown.
 use super::recovery_attempt::{ProcessStamp, ProcessStart};
 
+/// A locally observed external foreground, not an execution reservation. Its
+/// private stamp can only be captured from the OS, after the vendor's exact
+/// session registration identifies the PID. Shared-shell groups stay unknown.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ExternalForeground {
+    process: ProcessStamp,
+}
+impl ExternalForeground {
+    pub(crate) fn capture(pid: u32) -> Option<Self> {
+        let process = capture(pid).ok()??;
+        (process.group == process.pid).then_some(Self { process })
+    }
+    pub(crate) fn present(&self) -> bool {
+        matches!(foreground(&self.process), Foreground::Present)
+    }
+    pub(crate) fn absent(&self) -> bool {
+        matches!(foreground(&self.process), Foreground::Absent(_))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Unknown;
 
@@ -466,6 +487,15 @@ mod tests {
         let mut raw = b"20 (name ) ( \xff) ".to_vec();
         raw.extend(fields.join(" ").as_bytes());
         let owner = parse_linux(20, &raw, &context).unwrap().unwrap();
+        let mut shared_group = owner.clone();
+        shared_group.group = 21;
+        let external = ExternalForeground {
+            process: shared_group,
+        };
+        assert!(
+            !external.present() && !external.absent(),
+            "a non-leader never proves external foreground release"
+        );
         assert_eq!(owner.parent, 10);
         assert_eq!(owner.group, 20);
         assert!(

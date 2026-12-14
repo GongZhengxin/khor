@@ -9,6 +9,7 @@ import {createServer} from 'vite';
 import {chromium} from 'playwright-core';
 
 const gui = fileURLToPath(new URL('..', import.meta.url));
+const startupOnly = process.argv.includes('--startup-only');
 const rangeCapOnly=process.argv.includes('--range-cap-only');
 const rangeOnly=rangeCapOnly || process.argv.includes('--range-only');
 const evidence = process.env.HISTORY_SEARCH_UI_EVIDENCE;
@@ -34,7 +35,7 @@ function transport({capSize}) {
   const bytes = encoder.encode(JSON.stringify({kind: 'prompt', turn: 'fixture', text: 'x'.repeat(70000) + 'giantNeedle中文🙂' + 'z'.repeat(50000), images: [], files: []}) + '\n');
   const broken = encoder.encode('{invalid:' + 'q'.repeat(70000) + '\n');
   const ref = (bad = false, tag = 'A') => ({start: bad ? 1_281_000_000 : 1_280_000_000, end: (bad ? 1_281_000_000 : 1_280_000_000) + (bad ? broken.length : bytes.length), cursor: `${bad ? 'raw-bad' : 'raw-good'}:${tag}`, missing_start: false, missing_end: false, item: null});
-  const wire = window.__historyWire = {calls: [], unknown: [], leases: {}, jobs: {}, held: null, heldKey: null, heldCursor: null, mode: null, trace: [], holdCopy: false, holdInitial: false,
+  const wire = window.__historyWire = {calls: [], unknown: [], leases: {}, held: null, heldKey: null, heldCursor: null, mode: null, trace: [], holdCopy: false, holdInitial: false,
     clipboard: {text: '', writes: 0, rejected: 0, activation: false}, order: [], holdOlder: false,
     anchorText: Array.from({length:350},(_,i)=>`Retained contribution word${i} carries the same visible paragraph text.`).join(' '),
     release: () => { const held = wire.held; wire.held = null; wire.heldKey = null; wire.heldCursor = null; held?.(); },
@@ -90,6 +91,11 @@ function transport({capSize}) {
       // pending until explicit Cancel. Page/record claim the actual IO owner.
       lease.claimed = cmd !== 'history_projection';
     }
+    if (cmd === 'history_activity' && args.binding === 'bind-controls-A' && args.query.kind === 'ranges') {
+      delete wire.leases[args.requestKey];
+      wire.controlChecked = true;
+      return {read:{state:'ready',calls:[],records:[],handled:args.query.positions,more:false},tools:[],records:[],snapshot:args.cursor};
+    }
     if(cmd==='history_activity'){delete wire.leases[args.requestKey];return {read:{state:'unsupported',calls:[],records:[],handled:[],more:false},tools:[],records:[],snapshot:args.cursor};}
     if (cmd === 'history_turns') {
       delete wire.leases[args.requestKey];
@@ -133,7 +139,7 @@ function transport({capSize}) {
         }
         delete wire.leases[args.requestKey];return selected;
       }
-      if(args.binding==='bind-preview-A'){
+      if (args.binding === 'bind-controls-A' || args.binding === 'bind-preview-A') {
         delete wire.leases[args.requestKey];
         return {entries:[],references:args.newer?[]:[ref(true)],older:null,newer:'preview-end',has_more:false,reset:false,encoded_bytes:512};
       }
@@ -177,16 +183,6 @@ function transport({capSize}) {
       const value = args.scaffold ? JSON.parse(args.scaffold) : null;
       return {record, transforms: [], complete: !!value, entries: value ? [note('projection:0', value.text)] : []};
     }
-    if (cmd === 'history_export_start') {
-      const selected = ref(args.cursor.startsWith('raw-bad:'), args.binding.slice(-1));
-      if (args.cursor !== selected.cursor) throw new Error('export cursor belongs to another binding');
-      if (args.start !== selected.start || args.end !== selected.end) throw new Error('export range differs from selected original');
-      wire.jobs[args.transfer] = {binding: args.binding, start: args.start, end: args.end, cancelled: false, saved: false};
-      return {moved: args.end - args.start, total: args.end - args.start, ready: true, cancelled: false, error: null};
-    }
-    if (cmd === 'file_handoff_save') { const job = wire.jobs[args.id]; if (!job || job.cancelled) throw new Error('missing job'); job.saved = true; return true; }
-    if (cmd === 'file_handoff_cancel') {if (wire.jobs[args.id]) wire.jobs[args.id].cancelled = true;return null;}
-    if (cmd === 'file_handoff_state') {const job = wire.jobs[args.id];return {moved: job.end - job.start, total: job.end - job.start, ready: true, cancelled: job.cancelled, error: null};}
     wire.unknown.push(cmd); throw new Error(`unknown fixture API: ${cmd}`);
   };
   window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}, currentWebview: {label: 'main', windowLabel: 'main'}}, transformCallback: () => 0, unregisterCallback: () => {}, convertFileSrc: path => path, invoke};
@@ -197,6 +193,7 @@ function transport({capSize}) {
   }});
 }
 
+async function checkHistory() {
 let server, browser, page;
 const passed = name => {results.push(name);console.log('PASS', name);};
 const until = async (check, label) => {const deadline = Date.now() + 15000;while (!await check()) {assert(Date.now() < deadline, label);await new Promise(resolve => setTimeout(resolve, 30));}};
@@ -209,8 +206,16 @@ try {
   await page.goto(`http://127.0.0.1:23841/${fixture.split('/').at(-1)}/index.html`);
   await page.waitForFunction(()=>!!window.__probe);
   const words = await page.evaluate(() => window.__probe.words());
-  if(!rangeOnly){
-  await page.locator('[data-history-find-open]').click();
+  const openFind = async () => {
+    await page.waitForFunction(() => !!document.querySelector('[data-chat-searchable]')?.__find);
+    const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.userAgent));
+    await page.locator('[data-chat-searchable]').dispatchEvent('keydown', {
+      key: 'f', code: 'KeyF', ctrlKey: !mac, metaKey: mac,
+    });
+    await page.locator('[data-history-search]').waitFor();
+  };
+  if(!rangeOnly && !startupOnly){
+  await openFind();
   const field = page.locator('[data-history-search] input');
   const submit = () => page.getByRole('button', {name: words.search_open, exact: true}).click();
   await field.fill('needleOld');await submit();
@@ -240,7 +245,18 @@ try {
   await page.locator('[data-history-find-context]').getByRole('button', {name: words.history_copy, exact: true}).click();
   await page.getByText(words.history_copy_large, {exact: true}).waitFor();
   assert.equal(await page.evaluate(() => window.__historyWire.clipboard.text), 'A row 50 needleOld');
-  passed('giant context stays bounded and full-part copy refuses truncation');
+  assert.doesNotMatch(words.history_copy_large, /导出|export/i);
+  // A record-backed result used to offer the underlying JSONL, even on mobile.
+  await page.locator('[data-history-find-hit]').first().click({button: 'right'});
+  const copyItem = page.getByRole('menuitem', {name: words.history_copy, exact: true});
+  await copyItem.waitFor();
+  assert.equal(await page.getByRole('menuitem').count(), 1);
+  const rejectedBefore = await page.evaluate(() => window.__historyWire.clipboard.rejected);
+  await copyItem.click();
+  await page.waitForFunction(n => window.__historyWire.clipboard.rejected > n, rejectedBefore);
+  await page.getByText(words.history_copy_large, {exact: true}).waitFor();
+  assert.equal(await page.evaluate(() => window.__historyWire.clipboard.text), 'A row 50 needleOld');
+  passed('giant context stays bounded and both copy actions refuse truncation without offering export');
 
   await page.locator('[data-chat-bottom]').click();
   await page.locator('[data-history-key]').filter({hasText:'A row 1299'}).waitFor();
@@ -261,11 +277,10 @@ try {
     await records.last().scrollIntoViewIfNeeded();
     return records.getByRole('status').filter({hasText:words.history_record_unsupported}).isVisible();
   }, 'the next record stays reachable after the long message height settles');
-  assert.equal(await records.getByRole('button', {name: words.region_retry, exact: true}).count(), 0);
-  await records.getByRole('button',{name:words.history_export,exact:true}).click();
-  await until(()=>page.evaluate(()=>Object.values(window.__historyWire.jobs).some(job=>job.saved&&job.start===1_281_000_000)),'export preserves the selected malformed record');
+  assert.equal(await records.getByRole('status').filter({hasText:words.history_record_unsupported}).getByRole('button').count(), 0);
+  assert.equal(await page.evaluate(() => window.__historyWire.calls.some(({cmd}) => cmd === 'history_export_start')), false);
   assert.equal(await page.locator('[data-history-records], [data-history-record-content] details').count(), 0);
-  passed('long records render public content and export an unreadable format without a retry loop');
+  passed('long records render public content and unreadable records offer no export or retry');
 
   await field.fill('needleOld');
   await submit();await page.locator('[data-history-find-hit]').first().waitFor();
@@ -284,7 +299,7 @@ try {
   await page.evaluate(() => window.__probe.change('bind-B'));
   await until(() => page.evaluate(() => window.__historyWire.calls.some(call => call.cmd === 'history_page' && call.args.binding === 'bind-B')), 'new source reader');
   await page.evaluate(() => window.__historyWire.release());
-  if (!await page.locator('[data-history-search]').count()) await page.locator('[data-history-find-open]').click();
+  if (!await page.locator('[data-history-search]').count()) await openFind();
   await field.fill('needleOld');await submit();await page.locator('[data-history-find-hit]').filter({hasText: 'B row 50'}).waitFor();
   assert.equal(await page.locator('[data-history-find-hit]').filter({hasText: 'A row 50'}).count(), 0);
   assert.equal(await page.evaluate(() => window.__historyWire.clipboard.text), 'OWNER_BARRIER', 'retired copy must not deliver its old source text');
@@ -323,7 +338,7 @@ try {
     assert.equal(await page.evaluate(() => window.__historyWire.calls.filter(call => call.cmd === 'history_page').length), count, 'old empty response must not continue scanning while hidden');
     if (mode === 'document') {
       await page.evaluate(() => window.__historyWire.hidden(false));
-      await page.locator('[data-history-find-open]').click();
+      await openFind();
     }
   }
   await page.evaluate(() => {window.__historyWire.capture('before-unmount');window.__probe.show(false);});
@@ -332,16 +347,31 @@ try {
   assert.deepEqual(await page.evaluate(() => window.__historyWire.unknown), []);
   assert.deepEqual(errors, []);
   passed('existing visibility and unmount retire worker and source leases');
+  }
+  if (!rangeOnly) {
+  await page.evaluate(() => {
+    window.__probe.change('bind-controls-A');
+    window.__probe.show(true);
+    window.__probe.hide(false);
+    window.__historyWire.hidden(false);
+  });
+  await until(() => page.evaluate(() =>
+    window.__historyWire.controlChecked && !!document.querySelector('[data-chat-column]')
+      && !document.querySelector('[data-history-record-content]')), 'startup controls leave no preview row');
+  assert.equal(await page.evaluate(() => window.__historyWire.calls.some(({cmd,args}) =>
+    args.binding === 'bind-controls-A' && ['history_record','history_projection'].includes(cmd))), false);
+  passed('verified startup controls bypass the raw message preview');
   await page.evaluate(()=>{window.__historyWire.previewOffline=true;window.__probe.change('bind-preview-A');window.__probe.show(true);window.__probe.hide(false);window.__historyWire.hidden(false);});
   const preview=page.locator('[data-history-record-content]');
   await preview.getByRole('status').filter({hasText:words.history_read_failed}).waitFor();
   await page.evaluate(()=>{window.__historyWire.previewOffline=false;});
   await preview.getByRole('button',{name:words.region_retry,exact:true}).click();
   await preview.getByRole('status').filter({hasText:words.history_record_preview_limit}).waitFor();
-  assert.equal(await preview.getByRole('button',{name:words.region_retry,exact:true}).count(),0);
-  await preview.getByRole('button',{name:words.history_export,exact:true}).click();
-  await until(()=>page.evaluate(()=>Object.values(window.__historyWire.jobs).some(job=>job.binding==='bind-preview-A'&&job.saved)),'an oversized preview exports the original after transport recovery');
-  passed('read failures retry, preview limits export, and neither exposes vendor JSON');
+  assert.equal(await preview.getByRole('button').count(),0);
+  assert.equal(await page.evaluate(() => window.__historyWire.calls.some(({cmd}) => cmd === 'history_export_start')), false);
+  passed('read failures retry and preview limits expose neither an export action nor vendor JSON');
+  assert.deepEqual(errors, []);
+  if (startupOnly) return;
   }
 
   // One existing service/real ChatView: the older SDK chunk extends the same
@@ -470,10 +500,13 @@ try {
   if (page) await page.screenshot({path: join(evidence, 'failure.png')}).catch(() => {});
   throw error;
 } finally {
-  const stats = page ? await page.evaluate(() => ({calls: window.__historyWire?.calls, unknown: window.__historyWire?.unknown, leases: window.__historyWire?.leases, jobs: window.__historyWire?.jobs, clipboard: window.__historyWire?.clipboard, order:window.__historyWire?.order.slice(-32),heldKey:window.__historyWire?.heldKey,heldCursor:window.__historyWire?.heldCursor,trace: window.__historyWire?.trace})).catch(() => null) : null;
+  const stats = page ? await page.evaluate(() => ({calls: window.__historyWire?.calls, unknown: window.__historyWire?.unknown, leases: window.__historyWire?.leases, clipboard: window.__historyWire?.clipboard, order:window.__historyWire?.order.slice(-32),heldKey:window.__historyWire?.heldKey,heldCursor:window.__historyWire?.heldCursor,trace: window.__historyWire?.trace})).catch(() => null) : null;
   const cleanup = await Promise.allSettled([browser?.close(), server?.close()]);rmSync(fixture, {recursive: true, force: true});
   const after = fingerprint();writeFileSync(join(evidence, 'source-after.json'), JSON.stringify(after, null, 2));
-  writeFileSync(join(evidence, 'report.json'), JSON.stringify({results, errors, stats, cleanup: cleanup.map(row => row.status), stable: JSON.stringify(before) === JSON.stringify(after), fixtureRemoved: !readdirSync(gui).includes(fixture.split('/').at(-1)), scope: 'production UI/worker; API and clipboard sink only; not actual WK/OS Save or device touch',selection:{rangeOnly,rangeCapOnly}}, null, 2));
+  writeFileSync(join(evidence, 'report.json'), JSON.stringify({results, errors, stats, cleanup: cleanup.map(row => row.status), stable: JSON.stringify(before) === JSON.stringify(after), fixtureRemoved: !readdirSync(gui).includes(fixture.split('/').at(-1)), scope: 'production UI/worker; API and clipboard sink only; not actual WK/OS Save or device touch',selection:{rangeOnly,rangeCapOnly,startupOnly}}, null, 2));
   assert(cleanup.every(row => row.status === 'fulfilled'), 'owned browser/server cleanup failed');
   assert.deepEqual(after, before, 'source/gen changed during browser verification');
 }
+}
+
+await checkHistory();

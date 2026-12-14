@@ -30,7 +30,7 @@ use khor_core::{DeviceId, Kind, Millis, Session, SessionId, State, StateStamp};
 use crate::adaptor::Discovery;
 
 mod activity;
-mod proc_identity;
+pub(crate) mod proc_identity;
 mod recovery_attempt;
 #[path = "session_recovery.rs"]
 mod session_recovery;
@@ -1109,6 +1109,49 @@ impl LiveKind {
             .map(|f| (f.sighting.title, f.sighting.pids))
     }
 
+    /// Collect full provider identities in the same sweep that decides which
+    /// row the user sees. A hosted TUI may have a Khor-minted id, or its
+    /// containing shell may have taken its place by the end of the sweep.
+    pub(crate) fn import_rows(
+        &self,
+        listed: impl Fn(&str) -> bool,
+    ) -> (Vec<Session>, ImportActivity) {
+        let mut activity = ImportActivity::default();
+        let mut identities = std::collections::HashMap::new();
+        let seated = self.seated_with_sightings(&|_| 0, &listed, &mut |id, provider, native| {
+            activity.running.insert(native.to_owned());
+            let identity = (provider, native.to_owned());
+            let found = identities
+                .entry(id.clone())
+                .or_insert_with(|| Some(identity.clone()));
+            if found.as_ref() != Some(&identity) {
+                // Neither a shared seat nor a short-leaf collision proves ownership.
+                *found = None;
+            }
+        });
+        let rows = self.visible_rows(seated.rows);
+        for row in &rows {
+            if row.dead || row.kind.0 != khor_core::kind::TUI || !listed(&row.id.0) {
+                continue;
+            }
+            let source = seated
+                .worn
+                .iter()
+                .find(|(holder, _)| holder == &row.id)
+                .map_or(&row.id, |(_, agent)| agent);
+            if let Some(Some((provider, native))) = identities.remove(source)
+                && row.category.as_deref() == Some(provider)
+            {
+                activity
+                    .owners
+                    .entry(provider)
+                    .or_default()
+                    .insert(native, row.id.clone());
+            }
+        }
+        (rows, activity)
+    }
+
     pub(crate) fn import_running_ids(&self) -> std::collections::HashSet<String> {
         self.discover()
             .rows
@@ -1283,7 +1326,10 @@ impl LiveKind {
         if current.input_owners.contains(id) {
             return Ok(());
         }
-        if current.rows.iter().any(|row| row.id == *id) {
+        if let Some(row) = current.rows.iter().find(|row| row.id == *id) {
+            if row.dead {
+                return Err(msg::session_over(&id.0));
+            }
             return Err(
                 "This agent runs outside Khor; import it for observation or resume explicitly"
                     .into(),
@@ -1926,9 +1972,11 @@ impl LiveKind {
         watermark: impl Fn(&str) -> i64,
         listed: impl Fn(&str) -> bool,
     ) -> Vec<Session> {
-        self.seated(&watermark, &listed)
-            .rows
-            .into_iter()
+        self.visible_rows(self.seated(&watermark, &listed).rows)
+    }
+
+    fn visible_rows(&self, rows: Vec<Session>) -> Vec<Session> {
+        rows.into_iter()
             .filter(|row| {
                 !row.id.0.starts_with("observe/")
                     || self.published_observation(&row.id).ok().flatten().is_some()
@@ -2000,6 +2048,15 @@ impl LiveKind {
     }
 
     fn seated(&self, watermark: &impl Fn(&str) -> i64, listed: &impl Fn(&str) -> bool) -> Seated {
+        self.seated_with_sightings(watermark, listed, &mut |_, _, _| {})
+    }
+
+    fn seated_with_sightings(
+        &self,
+        watermark: &impl Fn(&str) -> i64,
+        listed: &impl Fn(&str) -> bool,
+        on_live: &mut dyn FnMut(&SessionId, &'static str, &str),
+    ) -> Seated {
         let registered = self.registry_rows(watermark);
         let mut out: Vec<Session> = registered.iter().map(|r| r.row.clone()).collect();
         // Each row's word before 完成 was settled, beside `out` — a row
@@ -2129,6 +2186,9 @@ impl LiveKind {
                 Some(seat) => out[seat].id.clone(),
                 None => found_id,
             };
+            if sighting.word != State::Failed {
+                on_live(&id, category, &sighting.vendor_session_id);
+            }
             if let Some(seat) = by_id.or(hosted.flatten()) {
                 for &p in &pids {
                     seat_of_pid.insert(p, seat);
@@ -3302,6 +3362,19 @@ struct Seated {
     /// Bridge rows folded while their host still runs — what
     /// [`LiveKind::reap_folded_bridges`] stops.
     folded_bridges: Vec<SessionId>,
+}
+
+/// Ephemeral catalog metadata. Only the recovery path can grant control.
+#[derive(Default)]
+pub(crate) struct ImportActivity {
+    pub(crate) running: std::collections::HashSet<String>,
+    owners: std::collections::HashMap<&'static str, std::collections::HashMap<String, SessionId>>,
+}
+
+impl ImportActivity {
+    pub(crate) fn owner(&self, provider: &str, native: &str) -> Option<&SessionId> {
+        self.owners.get(provider)?.get(native)
+    }
 }
 
 /// One host the seating seats rows on: a tmux session, or khor's own pty.
@@ -6579,6 +6652,14 @@ mod tests {
             );
         }
         assert_eq!(k.vendor_leaf_of(&id), Some(clean_leaf(uuid)));
+        let (_, activity) = k.import_rows(|sid| sid == id.0);
+        assert!(activity.running.contains(uuid));
+        assert_eq!(activity.owner("codex", uuid), Some(&id));
+        assert_eq!(activity.owner("claude", uuid), None);
+        assert_eq!(activity.owner("codex", &clean_leaf(uuid)), None);
+        let (_, unlisted) = k.import_rows(|_| false);
+        assert!(unlisted.running.contains(uuid));
+        assert_eq!(unlisted.owner("codex", uuid), None);
     }
 
     #[test]
@@ -8210,6 +8291,10 @@ mod tests {
             "the native permission prompt overrides a stale legacy report"
         );
         assert!(!row.mux, "khor's own terminal, not a tmux seat");
+        let (_, activity) = k.import_rows(|sid| sid == term.0);
+        let native = "11111111-1111-4111-8111-111111111111";
+        assert!(activity.running.contains(native));
+        assert_eq!(activity.owner("claude", native), Some(&term));
         k.record_exit(&agent, 0).unwrap();
         let k = at(Procs::of([shell.clone()]));
         let rows = k.rows(|_| 0);
@@ -8347,6 +8432,11 @@ mod tests {
         let dir = k.dir_of(&id).unwrap();
         let ended = k.ended(&id).expect("dead");
         assert_eq!(ended.ending, Ending::HostGone);
+        assert_eq!(
+            k.require_input_owner(&id).unwrap_err(),
+            msg::session_over(&id.0),
+            "a late attach to our ended terminal is not a foreign agent"
+        );
         assert!(
             ended.screen.is_none() && ended.recent.is_empty(),
             "nothing left: nothing shown"
