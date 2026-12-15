@@ -173,6 +173,21 @@
   `已下载：khor-download.txt`。边界：只实测 HTTP LAN 短 text/plain；
   HTTPS/重定向/大文件/并发/取消/通知/打开/非ASCII/API<29/blob URL 未测；
   toast 中文硬编码；其他 C3/发布缺口未变；最终产物未重建。
+- **阶段 C4c（第 30 轮，External WebView 文件选择器 → 页面上传 input）**：
+  提交 `96e8accd8`（Kotlin only）：onShowFileChooser 启动
+  ACTION_OPEN_DOCUMENT（按 accept 设 MIME/EXTRA_MIME_TYPES、支持
+  MODE_OPEN_MULTIPLE），保存 callback/tab；MainActivity.onActivityResult
+  转发给静态 onFileChooserResult，返回 clipData/data.data/取消 null；
+  destroy/close tab/再次 chooser 取消旧 callback。Gradle-only 7s；实验
+  APK `C64A7C08…FA0E`（495,102,751 bytes，v2/zipalign，pid 27037、冷启动
+  526ms）。真机：host-lab `/upload` 页 `<input type=file accept=text/plain>`；
+  真实点 input → DocumentsUI→汉堡→下载内容→选 14B khor-upload.txt →
+  页面输出 `FILE:khor-upload.txt:14:KHOR_UPLOAD_OK`、f.files 正确；按
+  BACK 取消 → `NO_FILE`、页面可用；取消后再次选择成功（截图 56–58）。
+  边界：仅单文件 text/plain 从 Downloads、FileReader 验证未实际 HTTP
+  multipart 上传；多选/多 MIME/图库/云盘/相机 capture/后台 tab/picker 期间
+  Activity 重建或销毁未测；无 persistable URI；其他 C3/C4/发布缺口与最终
+  产物重建仍缺。
   见 `ANDROID-NATIVE-PAGES-PLAN.md` 的“实施进展”。
 
 ## 阶段 A：真机验收与 P0 修复（立即，约 1–2 天）

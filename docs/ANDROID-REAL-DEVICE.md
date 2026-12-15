@@ -807,3 +807,58 @@
   Toast）；无下载管理/通知/取消；Toast 文案硬编码中文；其他 C3/Tauri/
   弹窗权限/WS/WebRTC/QUIC/生产签名 CI 与最终 release artifacts 重建仍未
   完成。证据：`real-device/c4-download.log`、54 截图。
+
+### 追加：C4c 外部 WebView 文件选择器（23:07–23:10，实验 debug `96e8accd8`）
+
+- **实现**（提交 `96e8accd8`，Kotlin only：`KhorPagesPlugin.kt`、
+  `MainActivity.kt`；Rust/frontend 沿用 `1e1cef426`）：外部 WebView
+  `WebChromeClient.onShowFileChooser` 检查记录/未销毁，取消旧的 pending
+  callback，按 `acceptTypes` 设置 `ACTION_OPEN_DOCUMENT` +
+  `CATEGORY_OPENABLE` 的单 MIME 或 `EXTRA_MIME_TYPES`（扩展名回退
+  `*/*`）；`mode==MODE_OPEN_MULTIPLE` 时 `EXTRA_ALLOW_MULTIPLE`；
+  `activity.startActivityForResult(intent, 48271)` 并记住 callback 和 tab。
+  `MainActivity.onActivityResult` 把请求转发给
+  `KhorPagesPlugin.onFileChooserResult`，非本请求再 `super`；完成时回传
+  `clipData` URI 数组 / `data.data` / 取消或无效时 null。destroy、close
+  所属 tab、再次 chooser 都会取消旧 callback；启动失败回 null。没有新增
+  权限/依赖，也没有给外部页加 Tauri JS bridge，只通过正常 file input
+  callback 把系统授予的 URI 交给页面。
+- **构建**：Gradle-only BUILD SUCCESSFUL in 7s；实验 APK 495,102,751 bytes
+  / SHA-256 `C64A7C08D5E912869CCB7328A1B90595476FED9F2186FCDC29469877A915FA0E`，
+  v2 签名+zipalign 通过（未归档/非最终产物）；23:08:03 重装成功、ADB
+  安装监控 ON、数据保留；冷启动 526ms、pid `27037`、无 FATAL。
+- **测试页/文件**：PC Node `0.0.0.0:8765/upload` 提供
+  `KHOR UPLOAD TEST`：`<input id=f type=file accept="text/plain">` +
+  FileReader 把 name:size:contents 显示到 `#out`；`adb push` 14 bytes
+  `KHOR_UPLOAD_OK` 到 `/sdcard/Download/khor-upload.txt`。新 tab 默认
+  host-lab，真实 adb 输入 `http://192.168.3.7:8765/upload`，tabs title
+  KHOR UPLOAD TEST、failed=null。
+- **真机流程**：
+  - 真实点 input(400,555) → 焦点
+    `com.android.documentsui/.picker.PickActivity`。uiautomator 取不到
+    picker 文本，用截图导航：初始“最近”无文件；点汉堡(75,200)→
+    “下载内容”(235,638)，显示文件夹与底部 `khor-upload.txt` 14 B 磁贴
+    （截图 56）。
+  - 点磁贴(300,1840) → 焦点回 MainActivity；页面 `#out` =
+    `FILE:khor-upload.txt:14:KHOR_UPLOAD_OK`；`f.files` =
+    `{name:khor-upload.txt,size:14,type:text/plain}`；截图 57 可见 input
+    文件名与解码出的 14 字节内容；无 FATAL。
+  - 取消：再次点 input → PickActivity；按 BACK 关闭（一次 adb daemon
+    短暂 hiccup，重试成功）→ 回 MainActivity；`#out=NO_FILE`、
+    `f.files=[]`；页面可操作（截图 58），无崩溃。
+  - 取消后复用：第三次点 input → picker → 再点同一文件 → 回页面再次
+    `FILE:khor-upload.txt:14:KHOR_UPLOAD_OK`、`f.files` 1 项。
+- **清理**：upload tab 经 UI 删除（浏览器空）；测试文件
+  `/sdcard/Download/khor-upload.txt` 与临时截图删除；upload server 停止；
+  orphan borrow `borrow/144e83dcd47f71ad` 手动 `close_web` 并清
+  `khor.page.borrows`；CDP forward 移除；ADB 监控 ON；font_scale 1.0；
+  手机停在实验 debug `C64A7C08…FA0E`、pid 27037、空浏览器页。证据：
+  `real-device/c4-upload.log`、56/57/58 截图。
+- **边界/未测**：仅实验 debug；只实测单个 `text/plain` 文件从系统 Downloads
+  选择并由 FileReader 读出（证明 URI grant/读取可用），**没有实际 HTTP
+  multipart 上传**；多选/多 MIME/其他 accept/扩展名/图库/云盘/相机拍摄
+  未测；未实现相机 capture intent；未取 persistable URI 权限（临时授权
+  足够）；后台 tab、picker 打开期间 Activity 重建/销毁、关闭 tab 取消
+  callback 只有代码路径、未真机验证；其他 C3/C4（下载边界、HTTPS 权限/
+  媒体、Tauri 隐藏 WebView、存储取舍、生产 keystore/Play/CI 与最终
+  release artifacts 重建）仍未完成。

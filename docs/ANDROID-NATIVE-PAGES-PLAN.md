@@ -510,6 +510,53 @@
     并发/错误/取消/通知/下载完成打开/非 ASCII 名字/API<29 回退/blob URL
     支持均未验证；无下载管理 UI/通知/打开/分享；toast 文案硬编码中文；
     其他 C3/Tauri/发布缺口仍在；最终 release artifacts 未重建。
+- **C4c（第 30 轮，外部 WebView 文件选择器 → 页面上传输入）**：
+  - 提交 `96e8accd8`（Kotlin only：`KhorPagesPlugin.kt` +
+    `MainActivity.kt`；Rust/frontend 沿用 `1e1cef426`）：外部 WebView 的
+    `WebChromeClient.onShowFileChooser` 检查记录/未销毁、取消旧 pending、
+    构造 `Intent.ACTION_OPEN_DOCUMENT`+CATEGORY_OPENABLE；按
+    `acceptTypes` 设单 MIME/`EXTRA_MIME_TYPES`（扩展名回退 `*/*`）、
+    `mode==MODE_OPEN_MULTIPLE` 设 `EXTRA_ALLOW_MULTIPLE`；
+    `activity.startActivityForResult(intent, 48271)`；保存 callback/tab。
+    MainActivity.onActivityResult 转 `KhorPagesPlugin.onFileChooserResult`
+    （不匹配返回 false 再 super）；完成时返回 clipData 多 URI/data.data/
+    取消 null；destroy、close 所属 tab、再次 chooser 取消旧 callback；
+    启动失败返回 null。无新权限/新依赖、无 Tauri JS bridge；只把系统
+    URI 回传给外部页面 file input。
+  - Gradle-only BUILD SUCCESSFUL in 7s；实验 APK 495,102,751 bytes /
+    SHA-256 `C64A7C08…FA0E`，v2 签名+zipalign 通过（未归档/非最终）；
+    23:08:03 重装成功、ADB 安装监控 ON、数据保留；冷启动 526ms、pid
+    `27037`、无 FATAL。
+  - 真机：PC Node 0.0.0.0:8765/upload 提供 `<input id=f type=file
+    accept="text/plain">` + FileReader；adb push 14B `khor-upload.txt`
+    到 /sdcard/Download（内容 KHOR_UPLOAD_OK）；新 tab 默认 host-lab 经
+    真实输入打开 `/upload`（title KHOR UPLOAD TEST，failed=null）。
+    - 真实点 input(400,555) → 焦点
+      `com.android.documentsui/.picker.PickActivity`；uiautomator 取不到
+      picker 文本，截图引导：原在“最近”无文件，点汉堡(75,200)→
+      “下载内容”(235,638)，看到 `khor-upload.txt` 14 B 磁贴（截图 56）。
+    - 点磁贴(300,1840) → 焦点回 MainActivity；页面 `#out` =
+      **`FILE:khor-upload.txt:14:KHOR_UPLOAD_OK`**；`f.files` =
+      `{name:khor-upload.txt,size:14,type:text/plain}`；截图 57 显示
+      input 文件名与解码正文；无 FATAL。
+    - 取消路径：再次点 input → PickActivity；按 BACK 关闭（一次 adb
+      daemon 短暂 hiccup，重试即回 MainActivity）；页面 `#out=NO_FILE`、
+      `f.files=[]`，页面仍可操作（截图 58），无崩溃。
+    - 取消后复用：第三次点 input → picker → 再点同一文件磁贴 → 回页面
+      再读到 `FILE:khor-upload.txt:14:KHOR_UPLOAD_OK`，`f.files` 1 项。
+  - 清理：upload tab 经 UI 删除（浏览器空）；测试文件
+    `/sdcard/Download/khor-upload.txt` 与临时截图删除；upload server
+    停止；orphan borrow `borrow/144e83dcd47f71ad` 手动 `close_web`+清
+    `khor.page.borrows`；CDP forward 移除；ADB 监控 ON；font_scale 1.0；
+    手机停实验 debug `C64A7C08…FA0E`、pid 27037、空浏览器页。证据
+    `real-device/c4-upload.log`、56/57/58 截图。
+  - 边界：仅实验 debug；仅实测从系统 Downloads 选单个 text/plain 文件，
+    FileReader 读出内容证明 URI grant 可用；**未实际发送 HTTP 上传**；
+    未测多选/多 MIME/其他 accept/扩展名/图库/云盘/相机拍摄；未实现相机
+    capture intent；未取 persistable URI 权限（临时 grant 足够）；
+    后台 tab、picker 打开期间 Activity 重建/销毁、关闭 tab 的取消路径
+    未真机验证；其他 C3/C4（下载边界、HTTPS 权限/媒体、Tauri 隐藏
+    WebView、存储取舍、生产签名/CI、最终产物重建）仍未完成。
 
 ## 关键约束（先记住）
 
