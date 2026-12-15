@@ -173,3 +173,28 @@ keystore 签名，`META-INF/ANDROIDD.SF/.RSA`，verify exit 0。release-test
 - `artifacts/android/real-device/63–63a` 截图、`final-release-session-smoke.log`
 - `artifacts/android/real-device/64` 截图、`final-release-terminal-input.log`
 - `artifacts/android/previous-4f8902407/`（旧最终产物与验证文件）
+
+## 第 40 轮最终交付审计（2026-12-16）
+
+- 分支 `feat/android-app`（未推送），功能代码 `9fe159c69`；最终 6 个产物
+  逐一复核 SHA-256/大小，与 `artifacts/android/README.md` 及 `.sha256`
+  sidecar **全部一致**；构建基线/旧产物归档/运行验证矩阵见本文上方；
+  完整审计记录：`artifacts/android/final-delivery-audit.log`。
+- 最终证据计数：`emulator/26–32` 共 7 张最终截图；`real-device/60–64`
+  共 6 张最终截图（含 63a）；日志含 `final-artifact-smoke.log`、
+  `final-notification-click.log`、`final-aab-bundletool-smoke.log`、
+  `final-aab-split-smoke.log`、`final-release-session-smoke.log`、
+  `final-release-terminal-input.log`、`final-rebuild.log`、
+  `verification-aab-bundletool.txt`、`verification-aab-splits.txt`、
+  `final-checks.log`。
+- 最后一轮静态复跑（代码未变）：`check-mobile.mjs --static-only` 通过、
+  `tsc --noEmit` exit0、`check-page-exit` 全部通过、
+  `check-page-retention` 10/10 通过。
+- 当前环境：`adb devices` 仅真机 EBG-AN00；真机 pid `9467` 前台
+  final release-test arm64、ADB 监控 ON、font_scale 1.0；模拟器已停止、
+  无残留 qemu/emulator、无 adb forwards、8765 无监听；手机临时截图/
+  ui.xml 已清理；仓库仅保留用户原有未跟踪笔记。
+- **审计结论**：交付物与证据齐全，核心应用最终默认包在真机与
+  API37/16KB 模拟器实际安装/运行并通过相应 smoke；但上方“仍未完成/
+  阻塞”各项真实存在，**“完整迁移/真机可用”目标未完成**，保持 active，
+  不作 completed 声明。
