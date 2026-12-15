@@ -1,7 +1,37 @@
 # Android / HarmonyOS 真机验收记录
 
 > 2026-12-15 起记录真实设备测试。手机为 HUAWEI EBG-AN00（HarmonyOS 4.2.0）。
-> 当前状态：**只读探测完成；尚未安装 APK、尚未配对、未修改手机设置。**
+> 当前状态：**debug arm64 已安装并冷启动，页面已渲染，已与 `host-lab`
+> 配对；尚未做功能验收，未修改系统设置。**
+
+## 首次安装与配对（2026-12-15）
+
+- 安装包：`khor-android-debug-arm64.apk`（SHA-256 `058D0D66…`，Debug
+  keystore 签名），`firstInstallTime=2026-12-15 14:05:15`，versionName
+  `0.2.0`（`pm list packages` 之前无 Khor）。
+- 华为安装流程：系统「风险提示」→「继续安装」→ AppGallery 风险页
+  （勾选“已了解…风险”）→ 出现 HMS“找回密码/设置新密码”界面；**未输入、
+  未修改账号，按返回退出**，安装最终成功（`adb install` 返回 Success）。
+- 冷启动：`am start -W` 报告冷启动成功，耗时约 0.55–0.58 s；
+  `KhorApplication` 安装 env：home=`/data/user/0/io.github.colehank.khor/files`、
+  tmp=`…/cache`、lang=`zh_Hans_CN`、model=`EBG-AN00`；
+  `WebViewFactory` 加载 `com.huawei.webview 114.0.5.302`；
+  `khor app ui` 加载 `index-Btn4QJVe.js`。日志只有既有的
+  `khor: cannot ask the window about full screen` 控制台提示。
+- 界面：中文界面正常渲染，**未出现 WebView 更新提示页**；Screenshot：
+  `01-huawei-debug-launch.png`（会话页）与 `02-huawei-paired.png`
+  （机器页，`host-lab` 已列出）。CDP 可用，`document.body.innerText`
+  读到“会话/khor/子会话/空闲/…”等中文文案。
+- 配对：从手机「机器 → 新建 → Khor 主机 → 加入网络」打开相机扫码页（相机
+  权限弹窗出现，随后 `CAMERA` 已为 granted），改用「输入凭据」粘贴宿主机
+  `khor invite` 生成的一次性凭据。配对后：
+  - 宿主机 `khor devices` 出现 `EBG-AN00`，状态 **Direct**；
+  - 手机机器列表出现 `host-lab`，当时显示“中继”，延迟约 1.2–3 s；
+  - `POST_NOTIFICATIONS` 与 `CAMERA` 权限均为 granted。
+- 证据：`artifacts/android/real-device/01-huawei-debug-launch.png`、
+  `02-huawei-paired.png`、`install-pair.log`。
+
+下一步才是功能验收（会话同步、远程终端、SAF、通知、键盘/返回、相机等）。
 
 ## 设备与环境探测
 
