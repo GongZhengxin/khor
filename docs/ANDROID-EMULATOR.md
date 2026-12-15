@@ -186,13 +186,31 @@ ANR 后 Khor 正常；这不是 Khor 的 ANR。模拟器 `-gpu auto` 配合修�
    会话/agent。若要让手机本地运行 Khor Agent 的 MCP 工具，需要进程内 worker
    或打包一个可执行的 native helper。
 
+## 相机权限弹窗生命周期
+
+API 37 上清掉 app 数据（或撤销 `CAMERA`）后，从 Machines → New → Khor Host
+→ Join network 打开配对相机，系统弹出“Allow Khor to take pictures and
+record videos?”。此时 logcat 记录：
+
+```text
+I/RustStdoutStderr( 7285): khor front: system UI still using this app; keep the resident awake
+```
+
+拒绝后页面显示“khor isn't allowed to use the camera”，之后按返回键、再按
+Home，日志恢复为 `Background ... Suspend`；回到 app 时出现
+`Foreground ... Resume`，说明 `scan_ui_end` 正常释放了 guard。
+证据：`emulator/23-api37-camera-permission.png`、
+`emulator/camera-guard-permission.log`。相机权限弹窗之外的系统选择器
+（SAF、通知权限、另存）仍由现有 `AndroidSystemUiGuard` 命令覆盖。
+
 ## 调试备注
 
 - 反复卸载重装会为每次安装生成新的节点身份；测试宿主机上会留下同名
   `Down` 旧设备，重装后需要重新配对。这是身份密钥不落备份的设计结果，
   不是配对残留 bug。
-- 模拟器的相机预览是黑屏；只验证了相机权限和扫码页挂载，没有可扫的
-  画面。若需要，可用「Photos」入口配一张二维码图片验证图片识别路径。
+- 模拟器的相机预览是黑屏；已验证相机权限弹窗、权限被拒 UI、guard 释放
+  与扫码页挂载，但没有可扫的画面。若需要，可用「Photos」入口配一张
+  二维码图片验证图片识别路径。
 
 ## 还没在模拟器/真机过完
 
@@ -207,9 +225,8 @@ ANR 后 Khor 正常；这不是 Khor 的 ANR。模拟器 `-gpu auto` 配合修�
 - 大目录 SAF 的进度/取消/低磁盘行为；Android 没有系统分享面板；内嵌网页
   与借网仍是完整迁移的主要缺口。
 - `adjustResize` 与原生 IME 在旧 WebView 上是否可能重复扣减键盘高度、
-  横屏左右安全区变量、本应用发起的相机权限弹窗不在 `AndroidSystemUiGuard`
-  范围内、旧内核/文件系统不支持 `renameat2(RENAME_NOREPLACE)` 时的身份
-  创建，仍需 API 24–29/真机验证。
+  横屏左右安全区变量、旧内核/文件系统不支持
+  `renameat2(RENAME_NOREPLACE)` 时的身份创建，仍需 API 24–29/真机验证。
 
 模拟器证据（截图、UI XML、APK、日志）保存在仓库外的
 `F:\#Gong\#AI4S\khor\artifacts\android\`；最终交付记录在

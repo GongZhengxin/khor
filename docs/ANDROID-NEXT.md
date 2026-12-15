@@ -60,8 +60,11 @@
 3. **file:// 终端链接**：app 私有 `files/`、`cache/` 下的 URI 已映射到
    FileProvider content URI；远程机器/共享存储路径会明确拒绝。若要让终端
    里的远程路径直接回到应用内预览，需要另做路径解析与预览跳转。
-4. **相机权限与生命周期**：barcode-scanner 插件自行请求 CAMERA 权限，
-   未纳入 `AndroidSystemUiGuard`；扫码权限弹窗仍可能误挂起 resident。
+4. **相机权限与生命周期**：barcode-scanner 的 CAMERA 权限弹窗已通过
+   `scanTicket` 外包 `scan_ui_begin`/`scan_ui_end` 纳入
+   `AndroidSystemUiGuard`；API 37 实测弹窗期间 resident 不挂起，拒绝后
+   按 Home 仍正常 `Background/Suspend`、返回 `Foreground/Resume`。相机
+   预览本身不包 guard（离开 app 仍挂起）。真实相机扫码仍需真机。
    若后台传输成为需求，再评估仅传输期间启动的 dataSync 前台服务与
    `push_grace` 等价宽限。
 5. **旧系统矩阵 / 旧 WebView**：API 29 stock WebView 74 无法渲染 Khor 的

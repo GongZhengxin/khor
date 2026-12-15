@@ -185,7 +185,10 @@ keystore 或密码。
   `tauri-plugin-barcode-scanner`（`capabilities/scan.json` 已含 android）。
   `POST_NOTIFICATIONS`、`CAMERA` 权限由 app manifest 明示。
   `notify_finished` 异步运行；模拟器验证了首次授权、拒绝与已授权三种路径，
-  权限弹窗不再冻结 WebView。
+  权限弹窗不再冻结 WebView。相机权限弹窗由 `scanTicket` 在
+  `scanner.requestPermissions()` 外包住 `scan_ui_begin`/`scan_ui_end`，
+  使 `AndroidSystemUiGuard` 覆盖这次系统 UI 往返（只包权限弹窗，不包相机
+  预览；扫码中按 Home 仍会正常挂起）。
 - **网络切换**：`KhorFilesPlugin` 监听 `ConnectivityManager` 的默认网络
   与传输方式，变化经 JNI 调 `khor_node::link::mobile_network_changed` 和
   `khor_gui_core::rejoin::kick`，不依赖被暂停的页面 JS。首次回调只建立
@@ -220,7 +223,8 @@ keystore 或密码。
   仍未验证。
 - **生命周期**：`AndroidSystemUiGuard` 只覆盖本应用发起的 SAF/另存/通知
   权限往返；去浏览器、Home、锁屏仍会挂起节点，回来时恢复并重新入网。
-  相机扫码权限由 barcode-scanner 插件自行请求，未纳入该保护。没有 iOS 的
+  相机权限弹窗现在也纳入该保护（`scan_ui_begin`/`scan_ui_end`）；相机预览
+  本身不包住，离开 app 仍挂起。没有 iOS 的
   `push_grace` 后台传输宽限或前台服务，也没有 `ProcessLifecycleOwner`
   级别的后台事实源。
 - **网络切换**：已接默认网络回调和 resident 唤醒；飞行模式实测 `usable` 翻转，
@@ -279,8 +283,8 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
 - Rust：`x86_64-linux-android` 与 `aarch64-linux-android` 的 `khor-gui`
   库均编译通过；Kotlin/Gradle `assembleUniversalDebug` 两个 ABI 均通过。
 - `x86_64` 调试 APK（模拟器验收包，`.so` 已 strip 调试符号）：
-  303,110,602 bytes；SHA-256
-  `8B77AEA201A8FB5B252C516029E35CD48320943B56D0EB473464FC163D816006`。
+  303,126,986 bytes；SHA-256
+  `FEACE862BCBCD2DB965231C8553718F0D3B7B08AA6DD469DE46FCD302F314293`。
 - `aarch64` 调试 APK（真机安装包，`.so` 已 strip 调试符号）：
   265,198,022 bytes；SHA-256
   `D2DF709055419F63F09557A8C7868B1343F0626C41B865328D28AE1F173548CF`。
@@ -308,6 +312,14 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
   选择 70 层嵌套目录时 Kotlin 预算拒绝并清理 cache。
   两个 ABI 的调试 APK 均通过 `zipalign -c -P 16 -v 4`，`libkhor_gui.so` 的
   `LOAD` 段 `p_align` 都为 `0x4000`。
+- **相机权限弹窗**：API 37 上撤销 `CAMERA` 后走 Machines → New → Khor Host
+  → Join network 触发系统权限弹窗；日志出现
+  `khor front: system UI still using this app; keep the resident awake`，
+  拒绝后 UI 显示“没有相机权限”；按返回键再按 Home 仍记录
+  `Background ... Suspend`，回到 app 记录 `Foreground ... Resume`，证明
+  `scan_ui_end` 已释放 guard。证据：
+  `artifacts/android/emulator/23-api37-camera-permission.png` 与
+  `camera-guard-permission.log`（验证包为上面的 x86_64 调试 APK）。
 - `x86_64` release 冒烟 APK（AGP 9.3 `optimization.enable=true`，R8 代码/
   资源优化；用 Android Debug keystore 签名，**不是生产 release 密钥**）：
   202,446,705 bytes；SHA-256
@@ -328,7 +340,9 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
     `D1B33B79D3398E900194FD05C5150B0A6B28CF59AF42DC25149D671216E4C4A3`。
   这些 release 产物都含 frontend assets、通过 `apksigner` 与 16 KB
   `zipalign`，但都用 Android **Debug keystore** 签名；生产 keystore、
-  Play 分发和真实 arm64 运行仍未验证。
+  Play 分发和真实 arm64 运行仍未验证。这些 release 产物（以及 arm64
+  debug APK）构建自 `fc660d935`，尚未包含随后加入的相机权限 guard；最终
+  交付前需要重跑 ARM64/x86_64 release 构建。
 - `file://` 终端链接：在 API 37 的 debug 与 release 包上打开
   `file:///data/user/0/io.github.colehank.khor/files/file-link-test.txt`
   时解析为 FileProvider content URI 并弹出系统 ResolverActivity，
