@@ -191,6 +191,40 @@
     上传/cookie 隔离/Activity 重建/系统返回键；最终 release artifacts 未
     重建，手机现停在实验 debug `B7387B2F…BCB1`（pid 16304）；ADB 安装监控
     ON、测试 server/临时文件/forward 已清理。
+- **C2e（第 22 轮，导航 loading/failed/retry/recovery 状态真机通过）**：
+  - Kotlin：`onPageStarted`→`begin`、`onPageCommitVisible`→`commit`、
+    `onPageFinished`→`finish`、`onReceivedError`（仅 main frame）→`fail`
+    JSON（url/code/description）、`pageStep(stop)`→`cancel`。
+  - Rust `native-pages`：新增 `TabNav` 状态表与 `page:navigation` 发射
+    （`PageNavigationState`：view/navigation/revision 十进制、phase、estimate、
+    requested_url/url/exit/proxied/error）；`page_state` Android 读该快照；
+    open 时发 opening，finish 时 estimate=1，fail 构造
+    domain `android.webkit.WebViewClient` 的 `PageNavigationError`。
+  - 真机暴露并修复：第一版每次 close/reopen 把 view/navigation/revision 重置
+    为 1，前端 `loading-rule` 保留上个已接受的 Finished revision，忽略新
+    Opening/Started/Failed，导致失败 UI 不出现；`921f40622` 改为全局单调
+    AtomicU64 递增并在 Failed/Cancelled 时屏蔽 Chromium 错误文档的
+    title/went/steps。
+  - 验证：最终实验 debug（`b4d10acf1`+`921f40622`，`VITE_KHOR_ANDROID_PAGES=1`；
+    APK 495,098,655 bytes / `DDCFD87C…254C`，非最终产物）真机 pid `11754`、
+    冷启动 530ms、无 FATAL。host-lab slow 路由（2s 延迟）事件流为
+    opening rev1 → started rev2 → went/steps/title → finished rev3；切到本地
+    EBG-AN00 后实际显示失败 UI（`data-page-failed` =
+    `net::ERR_CONNECTION_REFUSED` + `重试`，`data-page-retry` 存在，截图 39）；
+    点触重试 → started nav6/rev7 → failed nav6/rev8；再用机器 chooser 切
+    host-lab → opening view9/nav10/rev11 → started rev12 → went/steps/title →
+    finished rev13；DOM failed=null、retry=false、tabs device=host-lab、
+    url `/slow`、title `KHOR_SLOW_OK`、原生页显示 SLOW LOAD OK（截图 40），
+    `page_state` 返回 finished 快照；点 reload 后新 state 为 navigation14/
+    revision16 finished，无 FATAL。证据 `real-device/39–40` 与
+    `c2-navigation-state.log`。
+  - 边界：仍仅实验 debug + host loopback marker；错误原因直接显示英文
+    `net::ERR_*`，Chromium 原生错误页仍显示在 DOM 失败 deck 后面；retry 在
+    仍拒绝的 URL 上验证，stop/loading 视觉、非 loopback 外部站点经 proxy、
+    系统返回键、IME、权限/弹窗/下载/上传、cookie 隔离、Activity 重建未测；
+    最终 release artifacts 未重建，手机现停在实验 debug `DDCFD87C…254C`
+    （pid 11754）；ADB 安装监控 ON，测试 server、tab、临时文件与 forward
+    已清理。
 
 ## 关键约束（先记住）
 

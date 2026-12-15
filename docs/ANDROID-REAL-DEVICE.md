@@ -417,3 +417,44 @@
   （仅 title/went/steps），未测 stop、IME、权限、弹窗、下载/上传、cookie
   隔离、Activity 重建、系统返回键；最终 release artifacts 未重建。
 - 证据：`real-device/c2-page-events-history.log`、37–38 截图。
+
+### 追加：导航 loading / failed / retry / recovery 状态（21:52–22:04，实验 debug）
+
+- 代码：`b4d10acf1`（`page:navigation` 快照、Kotlin begin/commit/finish/
+  fail/cancel、Android `page_state`）+ `921f40622`（跨 close/reopen 的全局
+  单调 view/navigation/revision ID；Failed/Cancelled 时屏蔽 Chromium 错误
+  文档的 title/went/steps）。实验 debug（`VITE_KHOR_ANDROID_PAGES=1`；
+  495,098,655 bytes / SHA-256
+  `DDCFD87C8CEF1F260C405370A8F4F74A5205DA7F7B5836306062A2D81971254C`，
+  v2 签名+zipalign 通过，未归档/非最终产物）；22:02:32 临时关 ADB 安装
+  监控重装成功并恢复 ON；数据保留；force-stop 冷启动 `TotalTime: 530ms`，
+  pid `11754`，无 FATAL。
+- 实测（host 上 `/slow` 延迟 2 秒返回 `KHOR_SLOW_OK`；本机 localhost 没有
+  该服务）：
+  - 首版事件构建（`E3A16CEC…`）host-lab 加载 `/slow` 时事件流为 opening
+    rev1 → started rev2 → went/steps/title → finished rev3；但 close/reopen
+    后新状态 revision 又从 1 开始，被前端 `loading-rule` 忽略，切到本机
+    连接被拒时 DOM 没有失败 UI。修复 `921f40622` 后最终构建：
+  - 打开本地 EBG-AN00 上 `/slow`：失败 deck 实际显示
+    `net::ERR_CONNECTION_REFUSED` + `重试`（`data-page-failed` 存在、
+    `data-page-retry` 存在，截图 39）。
+  - 点重试：`page:navigation` started `nav6/rev7` → failed `nav6/rev8`，
+    error `{domain:"android.webkit.WebViewClient", code:"-6",
+    description:"net::ERR_CONNECTION_REFUSED", url:...}`；失败 UI 保持。
+  - 用机器 chooser 切 host-lab：事件 opening `{view:9,navigation:10,
+    revision:11,exit:"host-lab",proxied:true}` → started rev12 →
+    went `/slow`、steps `"00"`、title `KHOR_SLOW_OK` → finished
+    `{view:9,navigation:10,revision:13,estimate:1}`；DOM failed=null、
+    retry=false；tabs device=host-lab、url `/slow`、title `KHOR_SLOW_OK`；
+    原生页显示 SLOW LOAD OK（截图 40）；`page_state` 返回 finished 快照。
+  - 点 reload 后新 `page_state` 为 navigation14 / revision16 / finished，无
+    FATAL。
+- 清理：测试 tab 经 UI 删除（浏览器显示无打开网页）；marker server 停止
+  （8765 无监听）；手机临时截图/`ui.xml` 删除；CDP forward 移除；ADB 安装
+  监控 ON；手机留在实验 debug `DDCFD87C…254C`、pid 11754、前台亮屏。
+- **边界**：仍仅实验 debug + host loopback marker；失败原因直接显示英文
+  `net::ERR_*`，Chromium 原生错误页仍在 DOM 失败 deck 后面；retry 在仍拒绝
+  的 URL 上验证；stop/loading 视觉、非 loopback 外部站点经 proxy、系统返回
+  键、IME、权限/弹窗/下载/上传、cookie 隔离、Activity 重建未测；最终
+  release artifacts 未重建。
+- 证据：`real-device/c2-navigation-state.log`、39–40 截图。

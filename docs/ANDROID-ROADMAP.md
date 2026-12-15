@@ -68,6 +68,17 @@
   title、steps 和按钮 disabled 状态均正确；冷启动 566ms、pid 16304、无
   FATAL。仍缺 `page:navigation`/`page_state` loading/error/retry 事件、系统
   返回键、IME、cookie 隔离等；最终产物未重建。
+- **阶段 C2e（第 22 轮，loading/failed/retry/recovery 状态通过）**：
+  Kotlin begin/commit/finish/fail/cancel → Rust per-tab `PageNavigationState`
+  → `page:navigation` 事件 + Android `page_state`；修复 close/reopen 后
+  revision 重置导致前端忽略状态的 bug（`921f40622`，全局单调 ID + 失败时
+  屏蔽错误文档词条）。真机实验 debug（`DDCFD87C…254C`，pid 11754）：打开
+  本地拒绝的 `/slow` 显示失败 deck `net::ERR_CONNECTION_REFUSED`+重试；
+  点击重试发出 started→failed；切到 host-lab 后 opening→started→finished、
+  DOM failed 消失、tabs title/url/device 与原生 SLOW LOAD OK 一致；reload
+  后新 navigation/revision finished。错误文案仍英文，Chromium 原生错误页
+  仍在 DOM deck 后面；非 loopback 外部站点、stop 视觉、系统返回/IME/cookie
+  隔离等仍缺；最终产物未重建。
   见 `ANDROID-NATIVE-PAGES-PLAN.md` 的“实施进展”。
 
 ## 阶段 A：真机验收与 P0 修复（立即，约 1–2 天）
