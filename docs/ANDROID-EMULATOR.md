@@ -331,3 +331,32 @@ debug x64（`E00E1FEB...`）。最终统一重建后的 x64 release
 模拟器证据（截图、UI XML、APK、日志）保存在仓库外的
 `F:\#Gong\#AI4S\khor\artifacts\android\`；最终交付记录在
 [ANDROID.md](ANDROID.md) 的「验证记录」。
+
+## 第 33 轮：第 32 轮最终产物的 API37 / 16 KB 模拟器复验（2026-12-16）
+
+- 目的：上轮重建后的最终 x86_64/universal 产物只做过静态验证；本轮用
+  `khor-api37-16k`（Android 17 / API37，x86_64，`getconf PAGE_SIZE=16384`）
+  补实际安装/启动 smoke。启动命令：
+  `emulator.exe -avd khor-api37-16k -port 5556 -no-snapshot -no-boot-anim
+  -no-audio -cores 4 -memory 4096 -gpu auto -no-window`（`ANDROID_AVD_HOME=
+  F:\khor-avd`），约 102s 完成启动（`sys.boot_completed=1`）；AVD 保留
+  旧配对数据（host-lab）。
+- **最终 debug x86_64**（`B3840736…4554`，303,454,725 bytes）：
+  `adb install -r` Success；force-stop 后 `am start -W` Status ok、COLD
+  2574ms、pid 2003、mCurrentFocus MainActivity、无 FATAL。headless 首几帧
+  为白色（UI 加载中），约 20s 后 WebView CDP 显示机器页：host-lab 8 ms
+  Direct、sdk_gphone16k_x86_64 本机、其他 simulator Down；底栏无浏览器
+  入口；截图 `emulator/26-final-api37-debug-x64-machines.png`。
+- **最终 release-test x86_64**（`D4BE29A6…6C53`，203,277,488 bytes）：
+  覆盖安装 Success；force-stop 后 Status ok、pid 5315；约 22s 后截图 27
+  显示机器页（host-lab 11 ms Direct、本机、其他 Down；底栏 Machines/
+  Sessions/Quota/Workspaces/More，无浏览器）；KhorPages loaded；无 FATAL。
+- **最终 release-test universal APK**（`F7D0426D…3AC7`，371,000,819 bytes）：
+  覆盖安装 Success；force-stop 后 Status ok、COLD 1242ms、Displayed
+  MainActivity +1s242ms、pid 7146；约 22s 后截图 28 显示同一机器页
+  （host-lab 5 ms Direct）；无 FATAL。证明 universal APK 在 x86_64 16 KB
+  上运行，仅 AAB 未直接安装（静态 native libs / jarsigner 验证）。
+- 清理：模拟器临时截图删除，emulator 停止（`adb emu kill`），forward 移除；
+  未改真机状态（EBG-AN00 仍运行最终 release-test arm64、pid 4827）。
+  证据与记录：`artifacts/android/emulator/26–28*.png`、
+  `emulator/final-artifact-smoke.log`、`artifacts/android/final-rebuild.log`。

@@ -216,8 +216,11 @@
   最终 debug arm64 安装冷启动 COLD545ms pid1787，无 FATAL，机器/会话/
   菜单正常且无浏览器入口（pagesHere=false，截图60）；最终 release-test
   arm64 覆盖安装冷启动 COLD227ms pid4827，flags 无 DEBUGGABLE，机器页
-  正常（截图61/62）。边界：x64 APK/universal APK/AAB 仅静态验证未在
-  模拟器重跑；无生产 keystore/Play/托管 CI；最终包不含 Android 浏览器
+  正常（截图61/62）。第 33 轮在 API37/16KB 模拟器补验：最终 debug x64、
+  release-test x64、universal release APK 均安装/启动成功并显示机器页
+  （COLD 2574ms/pid2003、pid5315、COLD1242ms/pid7146，无 FATAL；
+  `emulator/26–28`、`final-artifact-smoke.log`）；仅 AAB 未直接安装。
+  无生产 keystore/Play/托管 CI；最终包不含 Android 浏览器
   入口，C1–C4 仅 flag 实验包验证；旧缺口仍在。详见
   `artifacts/android/final-rebuild.log`。
   见 `ANDROID-NATIVE-PAGES-PLAN.md` 的“实施进展”。

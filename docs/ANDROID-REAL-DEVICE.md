@@ -948,8 +948,11 @@
     直连、simulators 不通）；底部无浏览器入口。手机最后停在此 release-test
     arm64、前台机器页、pid 4827；ADB 监控 ON、font_scale 1.0；测试截图/
     ui.xml 清理，CDP forward 移除。
-- **边界**：debug x86_64、release-test x86_64、universal APK/AAB 本轮只做
-  静态验证，未在模拟器/真机重跑；release 包仍 Debug keystore 冒烟签名，
+- **边界**：第 33 轮已在 `khor-api37-16k`（API37/16KB 模拟器）补验最终
+  debug x86_64（COLD2574ms/pid2003）、release-test x86_64（pid5315）与
+  universal release APK（COLD1242ms/pid7146）安装启动+机器页，无 FATAL，
+  见 `emulator/26–28` 与 `emulator/final-artifact-smoke.log`；仅 AAB 仍
+  仅为静态验证/未直接安装；release 包仍 Debug keystore 冒烟签名，
   不是生产发布包（无生产 keystore/Play/托管 CI）。最终默认构建不开放
   Android 浏览器入口，C1–C4 只在实验 flag debug 包验证；Tauri 隐藏
   WebView、C3a 存储取舍、HTTPS 权限/媒体、下载/上传边界、多窗口缺失及
