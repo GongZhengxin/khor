@@ -301,10 +301,10 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
   库均编译通过；Kotlin/Gradle `assembleUniversalDebug` 两个 ABI 均通过。
 - `x86_64` 调试 APK（模拟器验收包，`.so` 已 strip 调试符号）：
   303,143,370 bytes；SHA-256
-  `F8A41FF78D6A441F9983576DFEE6A5730EEAAA964BE482BB3C9BED3FD30CF222`。
+  `E30D08D7F22537AC374292BDCC0259053597E108A44D47A7EC1B556A9008D707`。
 - `aarch64` 调试 APK（真机安装包，`.so` 已 strip 调试符号）：
   265,787,846 bytes；SHA-256
-  `058D0D66B4EC5502D3E2E62061B9B0F24D9ECA43E50C8391C77DE2205478CB8D`。
+  `81FECD87B3096A9063377497BA09660358816FF1A01CC4274AAA0B0BF90320FB`。
 - APK 检查：`aapt2 dump badging` 为 `io.github.colehank.khor`、versionName
   `0.2.0`、versionCode `2000`、minSdk `24`、targetSdk `37`；权限含
   INTERNET / ACCESS_NETWORK_STATE / CAMERA / POST_NOTIFICATIONS / VIBRATE；
@@ -352,7 +352,7 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
 - `x86_64` release 冒烟 APK（AGP 9.3 `optimization.enable=true`，R8 代码/
   资源优化；用 Android Debug keystore 签名，**不是生产 release 密钥**）：
   203,036,529 bytes；SHA-256
-  `67EFEA21D9230E218158B3DA1EB7D0AB6C406BF21C31DD6AF9B8C70126C7B61B`；
+  `7600097637BB9CB426846FD6D0E651F2C1A4940EE40AE6278723CF4779A18F97`；
   `apksigner verify` 与 16 KB `zipalign` 通过。R8 mapping 中
   `cloud.khor.files.KhorFilesPlugin` 保持原名；API 37/16 KB 上安装、冷启动、
   `KhorApplication` 环境、`tabs_open`、`notify_finished`（通知栏出现
@@ -367,15 +367,17 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
   `emulator/saf-copy-release-cancel.log`）。模拟器刚启动的 1–2 分钟内容易系统级 ANR/白屏，
   等稳定后重启 app 正常，不是 app 回归）。另构建了：
   - arm64 release 冒烟 APK：`185,784,173` bytes，SHA-256
-    `63A396F9DCCF468EBCFE8419EFA591870F00BD1D39FD1E442498830785DE81F4`；
+    `D3052576FE8B7D04B28F82D4CE3D27953226EF65D4EF03564DC5E4900D1362C3`；
   - 双 ABI universal release APK（arm64-v8a + x86_64）：`370,645,172` bytes，
-    SHA-256 `A474B4F5C2776FB9CB3DB48861BB8397EBD18F92C3C61CE0357879D7D9B24508`；
-  - 双 ABI universal AAB：`169,170,630` bytes，SHA-256
-    `05EE7015CD7227DD3A4C96C4C9AAB67A5B032BC27CE39F3899C4E9D0556CD155`。
+    SHA-256 `386A5AB0A6616F05972DF038D71D71F80FEE7B5CA6048773B64F0B5DE93769AC`；
+  - 双 ABI universal AAB：`169,171,596` bytes，SHA-256
+    `E3B48AC38FE50AFAB3CFC58D16F7D418F037C60AA6F307B9B057706811118185`。
   这些 release 产物都含 frontend assets、通过 `apksigner` 与 16 KB
   `zipalign`，但都用 Android **Debug keystore** 签名；生产 keystore、
-  Play 分发和真实 arm64 运行仍未验证。最终一轮统一重建自 `f404fee0d`
-  （含相机权限 guard + 系统分享 + SAF 复制进度/取消）；旧的 x86_64-only
+  Play 分发和真实 arm64 运行仍未全部验证（2026-12-15 真机验收见
+  `ANDROID-REAL-DEVICE.md`）。最终一轮统一重建自 `3a107f8a2`
+  （`f404fee0d` 的相机权限 guard + 系统分享 + SAF 复制进度/取消，
+  加上 Windows 路径在 POSIX 上取 basename 的修复）；旧的 x86_64-only
   AAB 冒烟已被 universal AAB 取代。
 - `file://` 终端链接：在 API 37 的 debug 与 release 包上打开
   `file:///data/user/0/io.github.colehank.khor/files/file-link-test.txt`

@@ -82,6 +82,11 @@
   才会重新命名。
 - 证据：`12-debug-share-backslash-fullpath.png`（修复前）、
   `18-debug-share-fixed-basename.png`（修复后）、`share-filename-fix.log`。
+- **修复后的 release arm64**（重建自 `3a107f8a2`，185,784,173 bytes，
+  SHA-256 `D3052576FE8B7D04B28F82D4CE3D27953226EF65D4EF03564DC5E4900D1362C3`）
+  也覆盖安装并复验：冷启动 486 ms，配对/数据保留；把 host 文件改为 v3
+  （43 bytes）后用 Windows 反斜杠路径交接，Sharesheet 显示
+  `real-share.txt`；证据 `23-release-fixed-share-basename.png`。
 
 ### 发现/未完全验证（未作为通过）
 
@@ -97,7 +102,7 @@
    release 覆盖安装时取消 HMS 账号密码确认导致
    `INSTALL_FAILED_ABORTED: User rejected permissions`。在开发者选项中
    **临时关闭「监控 ADB 安装应用」**（原值开启）后 `adb install -r` 无需
-   账号确认即成功；测试结束需恢复此开关（见后续清理）。从未输入或记录
+   账号确认即成功；测试结束已恢复为开启并经 UI 树确认。从未输入或记录
    用户华为账号密码。
 4. **HarmonyOS SAF 限制**：系统文件选择器不允许直接选择内部存储根目录
    或 Download 根目录（“无法使用此文件夹，为保护您的隐私，请选择其他
@@ -112,10 +117,12 @@
 - 首次调试安装和 release 覆盖安装均使用 Debug keystore；release 覆盖安装
   保留 app 数据、身份与 host-lab 配对。
 - 在开发者选项中暂时关闭了「监控 ADB 安装应用」（该项标题下说明：使用
-  ADB 安装应用时需要用户确认）。测试全部结束后应恢复为开启。
-- 手机临时测试文件在 `/sdcard/Download/khor-real-saf1`、
-  `khor-real-saf-small`，测试结束清理；host 侧测试文件
-  `F:\khor-host\home\real-share.txt` 为测试产物。
+  ADB 安装应用时需要用户确认）。测试结束后已恢复为开启（UI 树 checked=true）。
+- 手机临时测试文件 `/sdcard/Download/khor-real-saf1`、
+  `khor-real-saf-small` 已删除；host 侧测试文件
+  `F:\khor-host\home\real-share.txt` 已删除。手机当前安装的是修复后的
+  release arm64 候选（`D3052576…`，Debug keystore），手机回到 Khor 前台；
+  `host-lab` serve 仍在本机运行。
 
 ## 设备与环境探测
 
