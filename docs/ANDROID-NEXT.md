@@ -2,6 +2,8 @@
 
 > 实机到位后的阶段划分、出口标准和并行顺序见
 > [ANDROID-ROADMAP.md](ANDROID-ROADMAP.md)。
+> 基于当前代码的 C1/C2/C3 具体实现设计见
+> [ANDROID-NATIVE-PAGES-PLAN.md](ANDROID-NATIVE-PAGES-PLAN.md)。
 >
 > 2026-12-15。模拟器首版验收（[ANDROID-EMULATOR.md](ANDROID-EMULATOR.md)）
 > 已完成；本文记录**完整迁移 / 真机可用**还缺的工作与优先级。

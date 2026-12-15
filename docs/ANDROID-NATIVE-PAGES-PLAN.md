@@ -1,0 +1,149 @@
+# Android native pages / 借网：实现设计（2026-12-15，待实施）
+
+> 范围：把 Android `pagesHere=false` 推进到真正的 `native-pages` 实现。
+> 这是路线图阶段 C；**当前尚无 Android native pages 产品代码**。本文基于
+> 724181514 的代码侦察，把 C1/C2/C3 拆成能落地的第一片。探针结论和
+> 接口细节见 `ANDROID-NEXT.md`、`ANDROID-ROADMAP.md`。
+
+## 关键约束（先记住）
+
+1. AndroidX `ProxyController` 的 proxy 是**进程级**的，不能按 WebView 隔离；
+   任何隐藏/保留的页面、定时器都会跟随当前 proxy。因此 Android 上必须
+   限制为**单出口**，并且切换是全局串行、有代次（epoch）的：先关闭全部
+   页面 → 释放旧 borrow → 再换 proxy/新出口。桌面/iOS 的“每标签独立
+   出口”在 Android 上不能照搬。
+2. 即使单出口，Android WebView 的 Cookie/localStorage/cache 仍是应用级
+   共享的；启用 `pagesHere` 前必须解决（切换时清登录态或浏览器独立
+   profile/进程），否则不能默认打开。
+3. 外部页面只能拿到新建的独立 WebView；**绝不能**给它装 Tauri JS bridge /
+   `addJavascriptInterface`，也不要加进 Tauri capabilities。只允许
+   http/https 导航，拦截 `tauri:`/`ipc:`/`file:`/`content:`/`intent:`/
+   `javascript:` 与 Tauri 内部 origin。
+4. 页面回调必须绑定原生 WebView 记录的 tab + generation；Rust 丢弃过期
+   代次的事件；所有页面事件 `emit_to("main", ...)`，不广播。需要 JS→native
+   时用 `addWebMessageListener` 并验证 origin + main frame，MVP 先不做。
+
+## 现有代码的事实
+
+- 页面出口目前是**每标签**：`TabRow.device`、`PageField.tsx` 的
+  `tabs.goTo(deviceId, url)`；`BrowseLanding.tsx` 保存每个 tab 的 machine。
+- Borrrow（借网）按 machine 复用：`start_borrow` 对同一 `(machine,listed)`
+  返回现有 borrow；前端 `src/views/held.ts` 用 `open: Map<deviceId,session>`、
+  `borrowOwners`/`pageOwners`（owner 如 `"page"`、`"content"`、MachineWeb、
+  预览 id）管理 `holdBorrow`/`releaseBorrows`；`LIVE_TABS=8` 保留隐藏页面。
+- 原生页面入口：`PAGES` 浏览首页、`SessionContent` 的 page 标签、
+  `MachineWeb`、`ResourcePreview`（Android 已排除）。
+- Rust：桌面 `open_page` 在 `src-tauri/src/lib.rs`（约 2312–2736），按
+  `page_label(tab)` + `page_exits()[label]` 管理独立数据目录/proxy；
+  iOS 实现约 3861–4074 调 `phone_page.rs`（每 tab 一个 WKWebView、
+  `retire_other_exit` 重建该 tab、`WKWebsiteDataStore` 每出口独立）。
+  非 iOS/桌面的 Android 分支目前只能拒绝/系统浏览器。
+- 可复用的 Android 部分：`ProxyController.setProxyOverride` + 第二 WebView
+  已探针验证；`khor_gui_core::web::borrow_web`、`hold_loopback`、
+  `PAGE_SHIM` 已在 core；`native-files` 是 Kotlin Tauri 插件的现成模板。
+
+## C1：全局单出口消费者（先写、可独立回归）
+
+新增 `src/lib/page-exit.ts`（名字可调）作为唯一 broker：
+
+- `PageExit { deviceId, machine, direct }`、`currentExit`、`exitEpoch`、
+  `exitSwitching`、串行 `switchPageExit(next)`。
+- `switchPageExit` 的顺序固定：
+  1. `exitEpoch++`、`exitSwitching=true`（新 open 被挡住）；
+  2. 关闭所有 live native pages 并 await（不只是当前 landing 的 tab）；
+  3. 丢弃所有旧 borrow sessions 并 await；
+  4. 重定向持久化 page tabs（`fetchTabs("page")`/`fetchTabs("content")`，
+     只改 `view==="page"`）到新的 `deviceId`，空白页也要改；
+  5. 记录新 exit、清 `exitSwitching`、通知订阅者。
+- `direct` 由 `DeviceRow.me === true` 得出；`open_page` 对 direct 传
+  `machine=""`。
+- `held.ts` 增加 `livePages()`、await 全部 `closeNativePage` 的 helper、
+  await 全部 drop borrow 的 helper；单出口模式下由 broker 管 borrow 释放，
+  不能让多个 `useBorrowsHeld` 的并集继续保留旧出口。
+- `BrowserPane.tsx`：取到共享 exit；`openNativePage` resolve 后先核对
+  epoch，再 `holdBorrow/holdPage/exit.current/onOpened/place`；过期则
+  `closeNativePage(tab)` 且不保留 borrow。
+- `PageField.tsx` / `BrowseLanding.tsx`：machine 改为来自共享 exit；
+  `onGo`/`onMachine`/`pickMachine` 只是 `switchPageExit`；默认“上次机器”
+  只初始化一次。
+- `App.tsx` 的 `openUrlMain`、`OPEN_URL_EVENT`、`openContent("page", ...)`、
+  `openTab("page", ...)` 必须先 `ensurePageExitFor`，再建/开 tab；终端
+  URL、pin、会话链接都走这里。
+- `SessionContent` 的 browser、MachineWeb 使用共享 exit；MVP 可先把
+  Android 的这两处页面创建引导到浏览首页/系统浏览器，只让 landing tabs
+  完整支持单出口。
+- **feature gate**：`here.ts` 的 `pagesHere` 在 Android 仍为 false；另设
+  显式 native-pages 开关供 C1/C2 开发和测试，单出口策略只在该开关打开时生效。
+- 回归：现有 `page-retention`、`page-retention-ui`、`tabs`、`face`、
+  `test:types`；新增“两个不同 machine 的 tab → 切换后两个都关/重载、
+  只剩一个 borrow”“切换期间过期的 open_page 结果必须被丢弃”。
+
+## C2：Android `native-pages` MVP
+
+### 插件/构建接线
+
+- 新 crate `apps/gui/native-pages`（`tauri-plugin-khor-pages`，Kotlin
+  `cloud.khor.pages.KhorPagesPlugin`），结构照 `native-files`：`build.rs`
+  用 `tauri_plugin::Builder::new(&[]).android_path("android").build()`；
+  Rust 用 `tauri::plugin::Builder::new("khor-pages")` 注册 Android 插件；
+  `android/build.gradle.kts` 加 `project(":tauri-android")` 和
+  `androidx.webkit:webkit:1.14.0`。
+- 根 `Cargo.toml` members、`src-tauri/Cargo.toml` 的 Android 依赖、
+  `lib.rs` `.plugin(tauri_plugin_khor_pages::init())` 与 `native-files` 并列。
+- 现有 `gen/android` 的 app 端已有 webkit 依赖；`MainActivity.kt` 目前只有
+  主 WebView/insets/返回键，没有页面覆盖层。
+
+### Rust 路径
+
+- 新增 Android 页面状态/模块（`android_pages.rs` 或 cfg 分支）：按 tab 存
+  `{ generation, exit, proxy, loopbacks, url }`；一个跨 `borrow → loopback →
+  setProxyOverride → load → cleanup` 的异步 mutex，防两个 open 竞争全局 proxy。
+- `open_page` Android 分支：校验 http/https；`want_page(tab,true)`；
+  `borrow_web`；对初始 loopback URL 调 `hold_loopback` 并保留 lease 直到
+  页面可回退；gen 递增后调用 Kotlin 插件（proxy、UA、PAGE_SHIM、bounds、
+  generation）；把 `page_navigation` 接进现有 `page_state`/事件。
+- `move/hide/show/close_page`、`page_step`、`page_steps` 调插件；同
+  tab+exit+URL 复用（只 move/show），URL 变化重载，exit 变化 close+recreate。
+  `page_deck/page_sheet/page_ground` 可暂为 iOS-only no-op（`nativeDeckHere`
+  已是 iOS-only）。
+- 清理顺序安全关键：**先 close 全部 WebView，再 clearProxyOverride，
+  再 drop borrow**；最后一个 borrowed 页面关闭才清 proxy；direct exit
+  不装 borrow/proxy。`close_web` 不得静默丢掉页面正在用的 proxy。
+
+### Kotlin 路径
+
+- `KhorPagesPlugin`（`@TauriPlugin`、`@InvokeArg`、`@Command`、UI 线程）：
+  每 tab 一个 WebView 记录；覆盖层加到主 WebView 的同一 ViewGroup（在
+  `load(webView)` 取 parent），把 CSS px 按 `displayMetrics.density` 转 px
+  并 clamp。
+- 打开：串行执行 `ProxyController.setProxyOverride(http://proxy)`，成功
+  后才 load；同 exit 不重复设。配置 JS/DOM storage/自定义 UA；borrowed 页面
+  在所有 frame 的 document start 注入 `PAGE_SHIM`（先在 WebView 114 验证
+  subframe 支持）。失败 reject 并清掉半成品。
+- 导航事件：`doUpdateVisitedHistory`/`onPageFinished` → started/finished、
+  `page:went`；`onReceivedTitle` → `page:title`；canGoBack/canGoForward →
+  `page:steps` 00|01|10|11；错误回调 → `page_navigation` Failed；后退/前进/
+  刷新/停止与 `page_steps` 对应。
+- 返回/焦点：`MainActivity.kt` 让可见 native page 优先消费系统返回
+  （能 goBack 就 goBack，否则继续现有 `__khorAndroidBack`）；show 时页面
+  拿焦点，hide/close 还给主 WebView；Activity `onDestroy` 销毁页面、移除
+  overlay、清 proxy。验证 `adjustResize`/insets/IME 端到端。
+
+## C3：启用前必须完成
+
+- 单出口切换时 Cookie/WebStorage/cache/auth 隔离方案（清态或独立浏览器
+  进程），验证两台机器同名域名同端口不串、后台 JS 不串出口。
+- WS/WSS、WebRTC/QUIC/UDP 泄漏、下载/上传/SAF、`target=_blank`、权限弹窗、
+  camera/file chooser、错误/重试、重定向到新 loopback origin、原生
+  deck/sheet/ground/scroll、通知/分享、Activity 重建/进程死亡后的 lease 释放。
+- 真机 Huawei WebView 114 + API 37 模拟器全量矩阵通过后才改
+  `pagesHere=true`。风险/工时：C1 约 1–2 天、C2 约 2–4 天（全局 proxy
+  串行/清理与生命周期风险最高）、C3 2–4+ 天；C1 先落地且独立可回滚。
+
+## 推荐的第一片代码（下一次动手）
+
+1. 新建 `src/lib/page-exit.ts` broker 与单测/类型；
+2. `held.ts` 的 `livePages/closeAllPages/dropAllBorrows` helper；
+3. 用 feature flag 只接 `PAGES` landing/BrowserPane/PageField 的单出口，
+   保持 `pagesHere=false` 与 Android 默认行为不变；
+4. 跑现有 page-retention/tabs/face 回归，再开始 C2 插件骨架。

@@ -256,3 +256,41 @@
   **已恢复为开启**（UI 树 checked=true）；手机测试截图、QR 图片、
   `/sdcard/ui.xml` 已删除；手机停留在修复后的 release arm64，Khor 前台、
   亮屏充电中。
+
+## 第三轮：5 分钟后台与真实断网/重连（2026-12-15 20:38–20:47）
+
+设备：最终 release arm64 `7D1A995A…`（含 R8 扫码修复），亮屏充电、
+停留 `host-lab` 机器列表。
+
+### 5 分钟后台存活
+
+- 20:38:21 按 Home 将 Khor 退到后台；进程 PID `3746` 持续存活。
+- 20:40:32（2m11s）：进程仍在；`host-lab khor devices` 显示
+  `EBG-AN00 Idle · last heard 2 minutes ago`。
+- 20:43:36（5m15s）：进程仍在；`host-lab` 显示 `Idle · last heard 5 minutes ago`。
+- 20:43:42 通过 `am start` 回到前台：系统提示
+  `Activity not started, its current task has been brought to the front`，
+  PID 仍为 `3746`；机器页正常刷新，`host-lab` 显示 `Forwarded`，
+  `DESKTOP-9LUBJNL` 直连。**结论：亮屏充电下 5m15s 后台存活、任务与
+  进程保持**。未测锁屏、30 分钟、系统强杀进程后的重建。
+- 证据：`26-release-after-5min-background.png`、`background-5min.log`。
+
+### Wi-Fi 断网与恢复
+
+- `adb shell svc wifi disable`：约 20 秒后 `active default network: none`，
+  `wifi_on=0`；`host-lab khor devices` 显示
+  `EBG-AN00 Down · last heard 26 seconds ago`；手机机器页实际显示
+  `DESKTOP-9LUBJNL 不通`、`host-lab 不通`。
+- `svc wifi enable`：恢复 `wifi_on=1`、active network 101；host-lab 看到
+  `EBG-AN00 Relay`；手机机器页显示 `DESKTOP-9LUBJNL 直连`、
+  `host-lab 中继`（0–47 ms）。路径回来时是**中继**而非直连。
+- 随后在既有 `powershell.exe(base)` 会话执行
+  `echo KHOR_RECONNECT_OK`，输出 `KHOR_RECONNECT_OK`，终端恢复可用。
+- 之前第一轮“飞行模式期间仍显示缓存直连”的不完全验证，现由本项**真实
+  离线→恢复**替代；未验证长断网（多分钟）或切换 Wi-Fi/蜂窝的漫游。
+- 证据：`network-recovery.log`、`27-release-reconnect-terminal.png`。
+
+### 清理
+
+- 手机 `/sdcard/bg5.png`、`/sdcard/reconn.png` 已删除；开发者选项
+  「监控 ADB 安装应用」保持开启；手机停留在最终 release arm64、Khor 前台。
