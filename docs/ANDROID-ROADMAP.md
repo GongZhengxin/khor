@@ -52,6 +52,14 @@
   close 后覆盖层消失、进程存活、无 FATAL。仍仅 debug/直接 native 命令；
   前端 flag 未启用，导航/历史/back/IME/事件/生命周期/cookie 隔离仍未完成，
   最终 release artifacts 未重建。
+- **阶段 C2c（第 20 轮，实验 flag 下完整 UI 单出口流程通过）**：`here.ts`
+  在 Android 实验构建（`VITE_KHOR_ANDROID_PAGES=1`）下使 `pagesHere=true`；
+  真机从 Khor 浏览器 landing 新建 tab、输入 `http://127.0.0.1:8765/`，再经
+  机器 chooser 在 EBG-AN00 本机与 host-lab 之间切换两次：host-lab 时 WebView
+  显示 PC marker 页，本机时显示 localhost 拒绝，切回 host-lab marker 再次
+  出现；验证 broker close→drop→retarget 与 clear/set proxy + borrow/loopback
+  重装循环，全程无 FATAL。仍缺页面 title/导航/历史/返回键/IME/错误反馈等，
+  最终产物未重建。
   见 `ANDROID-NATIVE-PAGES-PLAN.md` 的“实施进展”。
 
 ## 阶段 A：真机验收与 P0 修复（立即，约 1–2 天）

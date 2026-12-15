@@ -346,3 +346,36 @@
   停在 `316B662D…8D17` debug arm64、MainActivity 前台亮屏。
 - 证据：`real-device/c2-borrow-smoke.log`、32–33 截图、
   `artifacts/android/c2-smoke/README.md`（APK 已更新为 `316B662D…8D17`）。
+
+### 追加：启用实验 flag 的完整 UI 单出口流程（21:30–21:34，debug only）
+
+- 代码 `32b2f037b`：`here.ts` 使 Android 实验构建
+  （`VITE_KHOR_ANDROID_PAGES=1`）下 `pagesHere=true`；默认/最终构建仍
+  false。worktree 以该 flag 重建 debug arm64：Vite 47.93s、Rust
+  1m18s、Gradle 7s；实验 APK 495,066,911 bytes /
+  `05E90D95355BC224E793EF8484FD62E015CE5BB069B87B6D9D2329DFAD375C7C`
+  （worktree 增量打包体积偏大，**未归档、非最终产物**；v2 签名与
+  zipalign 通过）。21:30:57 临时关 ADB 安装监控重装成功，随后恢复 ON；
+  数据/会话保留；force-stop 冷启动 514ms，pid `10080`，无 FATAL。
+- 按真实手机 UI 操作（CDP 读 DOM + adb 真实触摸/输入）：更多 → 浏览器可见；
+  点 ＋ 新建 tab 后 broker 自动把空 tab 归到本机 EBG-AN00；用真实 adb 输入
+  `http://127.0.0.1:8765/` 并 Enter，原生页面以 direct 打开（当时 marker
+  server 未启动，显示预期的 `ERR_CONNECTION_REFUSED`）。
+- 启动 PC 的 marker server 后，轻点 DOM 页 pill 进入编辑，点机器头像出现
+  chooser（EBG-AN00 本机 / DESKTOP-9LUBJNL 直连 / host-lab 直连）。选择
+  **host-lab**：broker 关闭旧页面、切换出口、重定向 tab，页面以 host-lab
+  借网重新打开并真实显示 `KHOR C2 LOOPBACK OK / UI flow via host-lab
+  127.0.0.1:8765`，pill 头像变为 host-lab（`34-c2-ui-borrow-hostlab.png`）。
+- 再选 **EBG-AN00 本机**：页面以 direct 重新打开，手机 localhost:8765 无
+  服务而显示 `ERR_CONNECTION_REFUSED`（`35-c2-ui-switch-local-direct.png`）。
+  再次选 **host-lab**：marker 页面恢复（`36-c2-ui-switch-hostlab-again.png`）。
+  这验证了 UI 触发的 close→drop→retarget、clearProxyOverride 与
+  setProxyOverride、borrow/hold_loopback 重装循环；全程 pid 10080、无
+  FATAL/KhorPages 错误。随后经 UI 删除测试 tab（浏览器显示“没有打开的
+  网页”），marker server 停止，临时截图/`ui.xml` 删除，CDP forward 移除。
+- **边界**：仍仅实验 debug；只测 host loopback marker 页面，未测非 loopback
+  外部站点经 proxy；页面标题/URL 变化/导航历史事件/返回/重新加载/IME/错误
+  反馈/权限/弹窗/下载/上传/cookie 隔离/Activity 重建仍缺（当前 tab/deck
+  只显示地址而非网页 title）；`singleExitPages` 是构建期实验开关，最终
+  release artifacts 未重建；手机现停在实验 debug arm64（pid 10080）。
+- 证据：`real-device/c2-ui-single-exit-smoke.log`、34–36 截图。

@@ -131,6 +131,32 @@
     来源（非 loopback 外部站点经 proxy 的行为、导航/历史/返回/IME/错误/
     Activity 重建/cookie 隔离仍未验证）；最终 release artifacts 未重建，
     手机现停在 `316B662D…8D17` debug arm64。
+- **C2c（第 20 轮，启用实验 flag，完整 Khor UI 单出口流程真机通过）**：
+  - `here.ts`：`singleExitPages`（Android app + `VITE_KHOR_ANDROID_PAGES=1`）
+    现在使 `pagesHere=true`；默认/最终构建仍为 false，无变化。提交
+    `32b2f037b`。以该 flag 重建 debug arm64（Vite 47.93s、Rust 1m18s、
+    Gradle 7s；实验 APK 495,066,911 bytes / `05E90D95…7C7C`，因 worktree
+    增量打包体积偏大，**未归档、非最终产物**；v2 签名与 zipalign 通过）。
+  - 真机（pid 10080，冷启动 514ms，无 FATAL）：Khor 的 更多 → 浏览器可用；
+    新建页面 tab 后 broker 自动把空 tab 归到本机 EBG-AN00；用真实 adb 输入
+    `http://127.0.0.1:8765/` 并 Enter 打开原生页面。随后点 DOM 页 pill
+    进入编辑、点机器头像弹出 chooser（EBG-AN00 本机 / DESKTOP-9LUBJNL /
+    host-lab），选择 **host-lab** → broker 关旧页面、切 exit、重定向 tab，
+    原页面以 host-lab 借网重新打开并真实显示 PC 的
+    `KHOR C2 LOOPBACK OK / UI flow via host-lab 127.0.0.1:8765`
+    （`34-c2-ui-borrow-hostlab.png`，pill 头像变成 host-lab）。
+  - 再切回 **EBG-AN00 本机**：页面以 direct 重新打开，因手机
+    localhost:8765 无服务显示 `ERR_CONNECTION_REFUSED`（
+    `35-c2-ui-switch-local-direct.png`）；再切回 **host-lab**：marker 页面
+    恢复显示（`36-c2-ui-switch-hostlab-again.png`），验证了 broker 的
+    close→drop→retarget + clear/set proxy + borrow/loopback 重装循环；
+    全程 pid 10080、无 FATAL/KhorPages 错误。之后经 UI 删除测试 tab，
+    marker server 停止、临时文件与 CDP forward 清理。
+  - 边界：实验 debug、仅 host loopback marker 页面（未测非 loopback 外部
+    站点经 proxy）；页面标题/URL 变化/历史事件/返回/重新加载/IME/错误 UI/
+    权限/弹窗/下载/上传/cookie 隔离/Activity 重建仍缺（当前 tab/deck 只显示
+    地址，不显示网页 title）；`singleExitPages` 仍为构建期实验开关，最终
+    release artifacts 未重建，手机现停在该实验 debug arm64（pid 10080）。
 
 ## 关键约束（先记住）
 
