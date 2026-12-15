@@ -13,6 +13,7 @@ android {
     kotlinOptions { jvmTarget = "1.8" }
 }
 dependencies {
+    implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.core:core-ktx:1.9.0")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation(project(":tauri-android"))
