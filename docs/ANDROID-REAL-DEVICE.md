@@ -31,7 +31,91 @@
 - 证据：`artifacts/android/real-device/01-huawei-debug-launch.png`、
   `02-huawei-paired.png`、`install-pair.log`。
 
-下一步才是功能验收（会话同步、远程终端、SAF、通知、键盘/返回、相机等）。
+## 真机功能验收（第一轮，2026-12-15 18:08–18:55）
+
+设备：HUAWEI EBG-AN00，HarmonyOS 4.2.0，Android 12 / API 31，华为 WebView
+114.0.5.302。主机：`host-lab`（本机 Windows 节点）。`host-lab` 在手机
+机器列表中从“中继”变为 **直连**（约 24–59 ms）；本机 Web face 也显示
+`EBG-AN00 直连 19 ms`。下表“debug”指旧的 `f404fee0d` debug arm64 与安装
+`3a107f8a2` 后的候选 debug arm64；“release”指 `f404fee0d` 的
+`release-test-arm64`（Debug keystore，R8）。
+
+### 通过/已观察
+
+| 验收项 | 构建 | 结果与证据 |
+|---|---|---|
+| 会话同步 | debug | 会话页列出 `host-lab` 的 khor、powershell.exe(base)、powershell.exe(HI)、lab-shell(失败)、观察会话；`03/06` 截图 |
+| 远程终端 | debug + release | 在已有 powershell.exe(base) 会话输入 `echo KHOR_REAL_T1/T2`（debug）与 `echo KHOR_RELEASE_T1`（release），输出均返回标记；`04`、`11` 截图 |
+| 软键盘与系统返回 | debug | 点击终端后百度华为输入法出现，终端上移并出现 Esc/Ctrl/Tab 工具栏；第一次返回只收键盘，第二次返回回会话列表；`05`、`06` 截图 |
+| 中文 IME 组字 | debug | 在百度 T9 键盘依次点 6/4/4/2/6，候选条显示 `ni'hao → 你好/你敢/你号/你喊/你干`；点“你好”后终端提示符处出现中文，回车被 PowerShell 作为不存在的命令拒绝并恢复提示符；`21/22` 截图、`ime-real.log` |
+| SAF 小目录复制 | debug + release | 选 `Download/khor-real-saf-small` → 允许访问 → 通知完成后 JS 返回 `files/.khor/uploads/drop/.../khor-real-saf-small`；日志 `start khor-real-saf-small` → `done entries=2 bytes=32`；debug 下 `run-as` 读到 `small.txt` 内容 32 字节；`saf-real-cancel.log`、`release-real-smoke.log` |
+| SAF 进度/取消 | debug | 选 `Download/khor-real-saf1`（含 big.bin 120 MB 与 1500 个小文件）；通知先显示 `1 items · 0 MB`，复制中显示 `252 items · 0 MB` 与 CANCEL；点通知 CANCEL 后日志 `cancel requested` → `stopped: Folder copy cancelled`，JS resolve `[]`；`07/08` 裁剪截图（仅保留 Khor 通知卡，避免包含私人通知）、`saf-real-cancel.log` |
+| `file://` / FileProvider 打开 | debug | `file_handoff_open` 返回 true，系统弹出“使用以下方式打开”选择器（HTML 查看器、WPS Office、保存至云空间等）；`17` 截图 |
+| 系统分享（修复后） | debug（含 `3a107f8a2`） | 见下节：修复后 Sharesheet 显示 `real-share.txt`，`18` 截图；release 用正斜杠路径同样显示 basename，`13` 截图 |
+| 相机权限 guard + 预览 | debug | 撤销 CAMERA → 冷启动 → 进入 Khor 主机/加入网络 → 系统弹“是否允许 Khor 访问相机？”；弹窗期间 logcat 出现 `khor front: system UI still using this app; keep the resident awake`；点“仅使用期间允许”后 CAMERA granted，扫描页显示实时相机预览（非二维码画面）；`19/20` 截图、`camera-permission-guard.log` |
+| 通知 | debug + release | `notify_finished` 返回 ok；`dumpsys notification` 确认 `Khor real test / 真实设备通知测试`（debug）与 `Khor release notify / release R8 notification test`（release）记录。华为通知栏中该通知存在但排序较低（非顶部）；**未测点击通知回会话** |
+| Home 挂起/恢复 | debug | Home 到桌面后重新拉起，仍显示原会话列表；系统日志有 `onPause`/`onResume`。未做 5 分钟/30 分钟长时后台 |
+| 切网 | debug | 开/关飞行模式后 Wi-Fi 恢复（wifi_on=1）；但飞行模式期间机器列表仍显示缓存的“直连”状态，**未观察到有效离线/重连状态**，该项只算不完全验证 |
+| release arm64 真机 smoke | release（R8） | 同 Debug keystore 覆盖安装于 18:17:58 成功（安装方式见下）；冷启动 224 ms；原配对/会话保留；终端、SAF、分享、通知均通过；logcat 无 FATAL EXCEPTION、无 `_mcp_worker`，进程线程只有 khor-vitals/khor-journal/khor-storage-ob；`10/11/13` 截图、`release-real-smoke.log` |
+
+### 发现与修复：Windows 路径在 Android 上变成整个文件名
+
+- **现象**：从本机 Windows `host-lab` 交接
+  `F:\khor-host\home\real-share.txt` 到 Android， FilesProvider 分享缓存里
+  的文件名实际是完整的 `F:\khor-host\home\real-share.txt`（反斜杠/冒号在
+  POSIX 是合法文件名字符），HarmonyOS Sharesheet 顶部显示完整主机路径。
+  用正斜杠路径 `F:/khor-host/home/real-share.txt` 时 basename 正常。
+- **根因**：`crates/node/src/drops.rs::name_of` 与
+  `crates/node/src/files.rs::landing` 只用宿主机 `Path::file_name()`；
+  Android/Linux 不把 `\` 当路径分隔符。
+- **修复（`3a107f8a2`）**：在 POSIX 上识别 Windows 绝对路径（盘符或 UNC），
+  按 `/` 与 `\` 取最后一段；`files::landing` 复用同一函数。补充单元测试
+  `a_windows_path_is_named_by_its_last_component`、
+  `a_windows_file_lands_as_its_basename` 等；`cargo fmt --check` 通过。
+  主机侧 `cargo test` 因 MSVC 链接器无法打开临时文件未跑成，验证依靠
+  android 交叉编译 + 真机复验。
+- **真机复验**：候选 debug arm64（重建自 `3a107f8a2`，265,787,846 bytes，
+  SHA-256 `81FECD87B3096A9063377497BA09660358816FF1A01CC4274AAA0B0BF90320FB`）
+  覆盖安装成功；修改 host 文件后用新 handoff id 拉取，缓存路径为
+  `share-fix-2/real-share.txt`，Sharesheet 显示 `real-share.txt`。
+  注意旧版本已缓存的 handoff 条目仍保留旧文件名，需文件版本变化/清理缓存
+  才会重新命名。
+- 证据：`12-debug-share-backslash-fullpath.png`（修复前）、
+  `18-debug-share-fixed-basename.png`（修复后）、`share-filename-fix.log`。
+
+### 发现/未完全验证（未作为通过）
+
+1. **横屏旋转**：终端打开时转横屏，界面切为左列表 + 右终端；终端先显示
+   骨架占位约 7 秒才渲染，渲染后旧内容在右侧列出现严重逐字符换行；转回
+   竖屏后落在会话列表（未保持终端页）。未确认是设计还是缺陷；记录为
+   真机 UX 观察项。截图 `14/15/16`。
+2. **终端长提示符换行**：PowerShell 长提示符在窄屏换行时，键入命令的首
+   字母与上一行/提示符出现重叠（如 `e\ncho KHOR_...`）；命令与输出本身
+   正确。记录为显示问题。
+3. **华为 ADB 安装流程**：首次 debug 安装经历风险提示 → AppGallery 风险页
+   → HMS 账号密码界面；未输入/未修改账号，取消后首次安装成功。后续
+   release 覆盖安装时取消 HMS 账号密码确认导致
+   `INSTALL_FAILED_ABORTED: User rejected permissions`。在开发者选项中
+   **临时关闭「监控 ADB 安装应用」**（原值开启）后 `adb install -r` 无需
+   账号确认即成功；测试结束需恢复此开关（见后续清理）。从未输入或记录
+   用户华为账号密码。
+4. **HarmonyOS SAF 限制**：系统文件选择器不允许直接选择内部存储根目录
+   或 Download 根目录（“无法使用此文件夹，为保护您的隐私，请选择其他
+   文件夹”）；选择其子目录（如 `Download/khor-real-saf-small`）正常。
+   这是系统行为，不是 Khor 缺陷；app 无需绕过。
+5. **未测**：真实二维码扫码（只验证了相机权限和实时预览）；SAF 低磁盘
+   失败路径；通知点击回会话；锁屏后恢复；5/30 分钟长后台；断网时真正的
+   离线状态/重连；多窗口/分屏；蓝牙键盘；`native-pages`（仍未产品化）。
+
+### 真机安装与设置注意
+
+- 首次调试安装和 release 覆盖安装均使用 Debug keystore；release 覆盖安装
+  保留 app 数据、身份与 host-lab 配对。
+- 在开发者选项中暂时关闭了「监控 ADB 安装应用」（该项标题下说明：使用
+  ADB 安装应用时需要用户确认）。测试全部结束后应恢复为开启。
+- 手机临时测试文件在 `/sdcard/Download/khor-real-saf1`、
+  `khor-real-saf-small`，测试结束清理；host 侧测试文件
+  `F:\khor-host\home\real-share.txt` 为测试产物。
 
 ## 设备与环境探测
 
