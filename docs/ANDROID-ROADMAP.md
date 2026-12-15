@@ -152,6 +152,27 @@
   8–10s）；空浏览器冷启动/删最后 tab 会留 orphan key（本轮手动
   close_web 清）；Tauri 隐藏 WebView、C3a 取舍、弹窗/下载/上传/权限、
   WS/WebRTC/QUIC、生产签名/CI 与最终产物重建仍缺。
+- **阶段 C4b（第 29 轮，页面对话框/弹窗/Geolocation 基线）**：经 host-lab
+  打开 LAN /features，真实点按：默认 WebView 对话框支持 alert（带 origin+
+  确定，`#out=ALERT_CLICKED`，截图 52）与 confirm（确定→true，截图 53）；
+  `<a target=_blank>` 与 `window.open(...,'_blank')` 均在**同一原生
+  WebView/同一 tab** 导航（/blank、/popup，单 tab，无独立窗口；截图 55）；
+  HTTP LAN geolocation 因非安全来源直接 `GEO_ERR:1`；HTTPS 权限/
+  getUserMedia 未测。下载基线：点 `/download` 后 server 收到请求但无文件、
+  无 toast/对话框（WebView 静默丢弃附件）。
+- **阶段 C4a（第 29 轮，原生 WebView 下载 → Downloads）**：提交
+  `f43685990`（Kotlin only）：setDownloadListener→worker 用 activeProxy 的
+  HttpURLConnection（带 UA/Cookie，最多 5 重定向）→ MediaStore.Downloads
+  (API29+) / app external Downloads (旧 API)；Toast 成功/失败；非 HTTP
+  scheme 提示不支持。Gradle-only 7s；实验 APK `898FCDF0…7E38`
+  （495,102,751 bytes，v2/zipalign，pid 19531、冷启动535ms）。真机经
+  host-lab 点 `/download`：logcat requested proxied=true、MediaProvider
+  pending→`/storage/emulated/0/Download/khor-download.txt`、saved
+  Downloads/…；文件 17 bytes，内容 KHOR_DOWNLOAD_OK；server 收到两个
+  GET（WebView 探测+worker 经 proxy）；截图 54 捕获 Toast
+  `已下载：khor-download.txt`。边界：只实测 HTTP LAN 短 text/plain；
+  HTTPS/重定向/大文件/并发/取消/通知/打开/非ASCII/API<29/blob URL 未测；
+  toast 中文硬编码；其他 C3/发布缺口未变；最终产物未重建。
   见 `ANDROID-NATIVE-PAGES-PLAN.md` 的“实施进展”。
 
 ## 阶段 A：真机验收与 P0 修复（立即，约 1–2 天）

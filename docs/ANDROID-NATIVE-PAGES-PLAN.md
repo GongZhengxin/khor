@@ -454,6 +454,62 @@
     冷启动会遗留 key（本轮手动清理；下次 broker switch 会消费）；
     Tauri 隐藏 WebView 泄漏、C3a 存储取舍、下载/上传/弹窗/权限、
     WS/WebRTC/QUIC、生产签名/CI 与最终产物重建仍未完成。
+- **C4b（第 29 轮，JS 对话框 / target=_blank / window.open / geolocation 基线探针）**：
+  - 页面：PC `0.0.0.0:8765/features`，经 host-lab 在实验 debug
+    `4DFAF552…` pid 9626 打开（tab `t1a27a391827-259a-0`、外部目标
+    BDBBFB），真实 adb 点按。
+  - `alert('KHOR_ALERT_OK')`：默认 WebChromeClient 显示 WebView 对话框
+    （带来源 `http://192.168.3.7`、KHOR_ALERT_OK、确定）；弹窗期间 CDP
+    evaluate 被阻塞；点确定(892,1408)后 `#out=ALERT_CLICKED`（截图 52）。
+  - `confirm('KHOR_CONFIRM')`：默认显示 取消/确定；点确定(892,1392)后
+    `CONFIRM_RESULT:true`（截图 53）。取消路径/prompt 未单独测。
+  - `<a target=_blank href="/blank">`：同原生 WebView、同 tab 导航到
+    `/blank`（title KHOR_BLANK_OK、仍一个 tab、target id 不变），没有新 tab。
+  - `window.open('/popup','_blank')`：同 target/同 tab 导航到 `/popup`
+    （title KHOR_POPUP_OK、仍一个 tab，截图 55）；无独立 popup 窗口
+    （`setSupportMultipleWindows(false)` + `javaScriptCanOpenWindowsAutomatically=false`
+    下被合并到当前页；安全但非多窗口 parity）。
+  - HTTP LAN 上 geolocation：立即 `GEO_ERR:1:Only secure origins are
+    allowed`，无权限弹窗（Chromium 对非安全来源拒绝）；HTTPS 权限
+    allow/deny、getUserMedia/相机/麦克风未测。
+  - **下载基线（C4a 前）**：真实点 DOWNLOAD 后 host server 收到
+    `/download`（192.168.3.7），但无文件/无 toast/无对话框/tab 不变；
+    WebView 静默丢掉 Content-Disposition 附件（无 DownloadListener）。
+  - 证据 `real-device/c4-dialogs-popups.log`、52/53/55 截图。
+- **C4a（第 29 轮，原生 WebView 附件下载 → Downloads）**：
+  - 提交 `f43685990`（Kotlin only，无新依赖；Rust/frontend 沿用
+    `1e1cef426`）：每个外部 WebView `setDownloadListener`；仅
+    http/https；worker 线程用当前 `activeProxy` 构造
+    `java.net.HttpURLConnection` 的 HTTP Proxy（direct 时无 proxy），带
+    page UA + CookieManager cookie，最多 5 次重定向，非 2xx 抛错；文件名
+    从 Content-Disposition（filename*/filename）或 URL 末段解析并净化；
+    API29+ 经 MediaStore.Downloads 写 `RELATIVE_PATH=Downloads`、
+    `IS_PENDING 1→0`（失败删除）；API<29 写
+    `getExternalFilesDir(DIRECTORY_DOWNLOADS)`。成功/失败用原生 Toast
+    `已下载：<name>`/`下载失败：…`，Logcat `download saved: ...`；
+    blob/data 等非 HTTP URL 只 Toast `暂不支持此类型下载`。
+  - 构建：Gradle-only BUILD SUCCESSFUL in 7s；实验 APK 495,102,751 bytes
+    / SHA-256 `898FCDF0…7E38`，v2 签名+zipalign 通过（未归档/非最终）；
+    23:04:23 重装成功、ADB 安装监控 ON、数据保留；冷启动 535ms、pid
+    `19531`、无 FATAL。
+  - 真机：浏览器持久 tab `http://192.168.3.7:8765/features`（host-lab）
+    在新进程打开成功；真实点 DOWNLOAD(540,1183)。Logcat
+    `download requested ... proxied=true`；MediaProvider 生成
+    `.pending-…-khor-download.txt` → 移动为
+    `/storage/emulated/0/Download/khor-download.txt`；`download saved:
+    Downloads/khor-download.txt`。点击前 `ls` 不存在；点击后 17 bytes、
+    `cat` 为 `KHOR_DOWNLOAD_OK`。PC server 看到两个 `/download`
+    请求（WebView 探测 1797347100423、worker 经 borrow proxy
+    1797347100574，源 192.168.3.7）。截图 54 捕获 Toast
+    `已下载： khor-download.txt`，原生页面保持原页。证据
+    `real-device/c4-download.log`、54 截图。
+  - 清理/边界：测试下载文件、tab、server、截图、forward 删除；
+    删除最后 tab 后 orphan key `borrow/9a0bb61a1ada054e` 手动 close_web+
+    清 key；手机在实验 debug `898FCDF0…` pid 19531 空浏览器页。仅实测
+    HTTP LAN 短 text/plain 经 host-lab；HTTPS 经 proxy/重定向/大文件/
+    并发/错误/取消/通知/下载完成打开/非 ASCII 名字/API<29 回退/blob URL
+    支持均未验证；无下载管理 UI/通知/打开/分享；toast 文案硬编码中文；
+    其他 C3/Tauri/发布缺口仍在；最终 release artifacts 未重建。
 
 ## 关键约束（先记住）
 
