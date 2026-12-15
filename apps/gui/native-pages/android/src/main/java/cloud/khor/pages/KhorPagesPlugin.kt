@@ -97,7 +97,7 @@ private class PageRecord(
  * top-level navigation is allowed; file/content subresources are blocked.
  */
 @TauriPlugin
-class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
+class KhorPagesPlugin(private var activity: Activity) : Plugin(activity) {
     companion object {
         @Volatile
         private var active: KhorPagesPlugin? = null
@@ -106,6 +106,14 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
          * only when a visible native page consumed the back as history. */
         @JvmStatic
         fun handleSystemBack(): Boolean = active?.backFromVisiblePage() ?: false
+
+        /** Tauri keeps plugin handles across Activity recreation and only
+         * calls load() once, so MainActivity.onWebViewCreate re-binds this
+         * singleton to the new Activity and its main WebView. */
+        @JvmStatic
+        fun attachWebView(activity: Activity, webView: WebView) {
+            active?.rebind(activity, webView)
+        }
     }
 
     private var host: ViewGroup? = null
@@ -130,6 +138,15 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
         active = this
     }
 
+    private fun rebind(newActivity: Activity, webView: WebView) {
+        val wasDestroyed = destroyed
+        activity = newActivity
+        mainWeb = webView
+        host = webView.parent as? ViewGroup
+        destroyed = false
+        Log.i(TAG, "plugin rebound after Activity recreate; wasDestroyed=$wasDestroyed")
+    }
+
     /**
      * If the Activity is actually destroyed (configuration change not in
      * configChanges, task finish), release every native page and the
@@ -139,7 +156,6 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
      */
     override fun onDestroy(activity: AppCompatActivity) {
         destroyed = true
-        if (active === this) active = null
         for ((invoke, _) in pendingOpens) {
             try { invoke.reject("activity destroyed") } catch (_: Exception) {}
         }

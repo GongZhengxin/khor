@@ -57,6 +57,9 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     content = webView
     super.onWebViewCreate(webView)
+    // Tauri's plugin handles survive Activity recreation, so re-bind the
+    // native pages plugin to this new Activity/WebView before any command.
+    KhorPagesPlugin.attachWebView(this, webView)
     // Edge-to-edge WebView does not reliably expose env(safe-area-inset-*)
     // and may ignore interactive-widget=resizes-content. Forward the real
     // system-bar and IME insets to viewport.ts, which owns the shell's
