@@ -69,7 +69,8 @@ import { LandingStrip } from "@/components/LandingStrip";
 import { ListPane } from "@/components/ListPane";
 import { type OmniAxis } from "@/components/Omnibox";
 import { useCodeWindow } from "@/components/CodeWindow";
-import { HereHostsProvider, hereHosts, pagesHere } from "@/lib/here";
+import { HereHostsProvider, hereHosts, pagesHere, singleExitPages } from "@/lib/here";
+import { switchPageExitFor } from "@/lib/page-exit-wiring";
 import { openSystemUrl } from "@/lib/client-opener";
 import { PaneBar, type PaneAction } from "@/components/PaneBar";
 import { StatusBar } from "@/components/StatusBar";
@@ -1781,6 +1782,10 @@ export default function App() {
       it): a directory, or a file to open in place — the file page inside
       the 附栏, whose ‹ is the seat's own (the listing, then up). */
   const openContent = (view: ContentView, machine: string, path: string, line?: number | null, session = selectedRow?.id) => {
+    // Android's process-wide proxy cannot have a page inside a session's
+    // column beside another exit: send every page open to the one browser
+    // landing, after the single-exit broker has chosen its exit.
+    if (view === "page" && singleExitPages) { openUrlMain(machine, path, false); return; }
     if (!session) return;
     const device = devices.find(d => machine ? d.name === machine || d.id === machine : d.me);
     if (!device) return content.fail(gui.content_machine_gone);
@@ -1867,6 +1872,21 @@ export default function App() {
       void openSystemUrl(url).catch(() => {});
       return;
     }
+    if (singleExitPages) {
+      const target = devices.find((x) => device !== undefined && x.id === device)
+        ?? (machine === "" ? devices.find((x) => x.me) : devices.find((x) => x.name === machine));
+      if (!target) { void openSystemUrl(url).catch(() => {}); return; }
+      const source = fromSession();
+      // Serialize the exit switch before opening a page on it. This covers
+      // terminal links, recent rows, pins and session links alike; the
+      // landing then sees the already-chosen exit and only opens the page.
+      void (async () => {
+        try { await switchPageExitFor(target); } catch { return; }
+        setMorePage(null); setLanding("browser"); setScreen("detail");
+        void openTab("page", target.id, url, source).catch(() => {});
+      })();
+      return;
+    }
     if (column && selectedRow) return openContent("page", device || machine || selectedRow.home, url);
     const d = devices.find((x) => device !== undefined && x.id === device) ?? (machine === "" ? null : devices.find((x) => x.name === machine));
     // Leaving the editor and creating a browsing tab are one approved act.
@@ -1875,7 +1895,10 @@ export default function App() {
     setMorePage(null);setLanding("browser");setScreen("detail");
     void openTab("page", d?.id ?? device ?? "", url, fromSession()).catch(() => {});
   });
-  openUrlRef.current = (machine, url, session) => session?openContent("page",machine,url,null,session):openUrlMain(machine,url,inColumn());
+  openUrlRef.current = (machine, url, session) => {
+    if (singleExitPages) { openUrlMain(machine, url, false); return; }
+    return session ? openContent("page", machine, url, null, session) : openUrlMain(machine, url, inColumn());
+  };
   useEffect(() => {
     const path = (e: Event) => {
       const { machine, path: p, dir, line, session } = (e as CustomEvent<{ machine: string; path: string; dir: boolean; line: number | null;session?:string }>).detail;
