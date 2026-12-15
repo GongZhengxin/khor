@@ -298,10 +298,10 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
   库均编译通过；Kotlin/Gradle `assembleUniversalDebug` 两个 ABI 均通过。
 - `x86_64` 调试 APK（模拟器验收包，`.so` 已 strip 调试符号）：
   303,143,370 bytes；SHA-256
-  `664D74FAB48C14D15D03FFAEB6DC9A26A5BD361217F70946F27B697B2DFF57E5`。
+  `F8A41FF78D6A441F9983576DFEE6A5730EEAAA964BE482BB3C9BED3FD30CF222`。
 - `aarch64` 调试 APK（真机安装包，`.so` 已 strip 调试符号）：
   265,787,846 bytes；SHA-256
-  `B24858AFDD1D098FE6CDA8112604A4D2EDE916F2B8C7AE1155484A920B545931`。
+  `058D0D66B4EC5502D3E2E62061B9B0F24D9ECA43E50C8391C77DE2205478CB8D`。
 - APK 检查：`aapt2 dump badging` 为 `io.github.colehank.khor`、versionName
   `0.2.0`、versionCode `2000`、minSdk `24`、targetSdk `37`；权限含
   INTERNET / ACCESS_NETWORK_STATE / CAMERA / POST_NOTIFICATIONS / VIBRATE；
@@ -343,11 +343,13 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
   `term_pick_folders` resolve 为 `[]`（不是错误），缓存批次被清理。
   证据：`emulator/saf-copy-progress-cancel.log`（验证包为
   `f404fee0d` 构建的 debug x64，303,165,996 bytes，SHA-256
-  `E00E1FEBFC0523B29B9D01C508099A790D2F9D08EE3A006BAB6FBB1799EC8C22`）。
+  `E00E1FEBFC0523B29B9D01C508099A790D2F9D08EE3A006BAB6FBB1799EC8C22`）；
+  最终产物统一重建后，x64 release 也复验了同一取消路径（证据
+  `emulator/saf-copy-release-cancel.log`）。
 - `x86_64` release 冒烟 APK（AGP 9.3 `optimization.enable=true`，R8 代码/
   资源优化；用 Android Debug keystore 签名，**不是生产 release 密钥**）：
   203,036,529 bytes；SHA-256
-  `E06D833774F993918B7FEDAF6AAFC45FDA121C6F02444D06C3797C7ECFDBCF56`；
+  `67EFEA21D9230E218158B3DA1EB7D0AB6C406BF21C31DD6AF9B8C70126C7B61B`；
   `apksigner verify` 与 16 KB `zipalign` 通过。R8 mapping 中
   `cloud.khor.files.KhorFilesPlugin` 保持原名；API 37/16 KB 上安装、冷启动、
   `KhorApplication` 环境、`tabs_open`、`notify_finished`（通知栏出现
@@ -356,19 +358,22 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
   崩溃计数为 0。最终一轮重建后的 x64 release 在 API 37 上再次验证冷启动、
   `host-lab` Direct、`tabs_open`、`notify_finished`（通知栏
   `Khor final release`）与 `file_handoff_share_supported=true`，
-  `_mcp_worker` 仍为 0（模拟器刚启动的 1–2 分钟内容易系统级 ANR/白屏，
+  `_mcp_worker` 仍为 0；随后在同一 release 包上选择 `Download/saf-many`
+  并在通知栏取消，日志 `start saf-many` → `cancel requested` →
+  `stopped: Folder copy cancelled`，JS resolve `[]`（证据
+  `emulator/saf-copy-release-cancel.log`）。模拟器刚启动的 1–2 分钟内容易系统级 ANR/白屏，
   等稳定后重启 app 正常，不是 app 回归）。另构建了：
   - arm64 release 冒烟 APK：`185,784,173` bytes，SHA-256
-    `56FF9BB09B93262CCED3E49FE8F79F4FCCBADE2E8709042ED6FF14CD71707BCF`；
+    `63A396F9DCCF468EBCFE8419EFA591870F00BD1D39FD1E442498830785DE81F4`；
   - 双 ABI universal release APK（arm64-v8a + x86_64）：`370,645,172` bytes，
-    SHA-256 `1E88FD65963AD7704855145339A9B5B2355862FC53C59252D8AF2E88DD02A58A`；
-  - 双 ABI universal AAB：`169,166,240` bytes，SHA-256
-    `7F95F4D4C42CBA95BE44C62014442ABC1502A42804811ED71FE55C100D3F9A00`。
+    SHA-256 `A474B4F5C2776FB9CB3DB48861BB8397EBD18F92C3C61CE0357879D7D9B24508`；
+  - 双 ABI universal AAB：`169,170,630` bytes，SHA-256
+    `05EE7015CD7227DD3A4C96C4C9AAB67A5B032BC27CE39F3899C4E9D0556CD155`。
   这些 release 产物都含 frontend assets、通过 `apksigner` 与 16 KB
   `zipalign`，但都用 Android **Debug keystore** 签名；生产 keystore、
-  Play 分发和真实 arm64 运行仍未验证。最终一轮统一重建自 `c5d672721`
-  （含相机权限 guard + 系统分享）；旧的 x86_64-only AAB 冒烟已被
-  universal AAB 取代。
+  Play 分发和真实 arm64 运行仍未验证。最终一轮统一重建自 `f404fee0d`
+  （含相机权限 guard + 系统分享 + SAF 复制进度/取消）；旧的 x86_64-only
+  AAB 冒烟已被 universal AAB 取代。
 - `file://` 终端链接：在 API 37 的 debug 与 release 包上打开
   `file:///data/user/0/io.github.colehank.khor/files/file-link-test.txt`
   时解析为 FileProvider content URI 并弹出系统 ResolverActivity，

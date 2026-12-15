@@ -282,7 +282,10 @@ Chrome 等目标；命令返回 `true`。按返回后 app 回到前台并记录
 
 截图与日志：`emulator/25-api37-saf-copy-notification.png`、
 `emulator/saf-copy-progress-cancel.log`。验证包为 `f404fee0d` 构建的
-debug x64（`E00E1FEB...`）。通知权限被拒时不会显示进度通知，也没有
+debug x64（`E00E1FEB...`）。最终统一重建后的 x64 release
+（`67EFEA21...`，R8）也在 `saf-many` 上复验：`start` →
+`cancel requested` → `stopped: Folder copy cancelled`，JS resolve `[]`；
+证据 `emulator/saf-copy-release-cancel.log`。通知权限被拒时不会显示进度通知，也没有
 取消入口；低磁盘失败路径尚未实测。
 
 ## 调试备注

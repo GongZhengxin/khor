@@ -56,7 +56,8 @@
    上报失败，与 Rust 的 200 MB / 20,000 条目 / 深度 64 对齐；已有通知栏
    复制进度（条目数/MB）与 Cancel action，取消后 resolve 空选择 `[]` 并清
    cache；每个文件写入前检查 `usableSpace`（预留 8 MB）。API 37 上用
-   2×80 MB 与 2000 个小文件实测了进度通知和通知栏取消。仍待：in-app
+   2×80 MB 与 2000 个小文件实测了进度通知和通知栏取消；最终 x64 release
+   也复验了取消路径。仍待：in-app
    进度 UI、通知权限被拒时的取消入口、低磁盘失败路径实测。
 2. **系统分享**：已给原件增加独立的「分享」动作（`file_handoff_share`，
    Kotlin `Intent.ACTION_SEND` + FileProvider 只读 URI + `ClipData`），
