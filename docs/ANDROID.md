@@ -5,6 +5,7 @@
 > 2026-12-15 在 WHPX 加速的 API 36 模拟器上实际跑通主界面、配对、远程终端、
 > SAF、通知与返回；逐项记录见 [ANDROID-EMULATOR.md](ANDROID-EMULATOR.md)。
 > 真机/release/内嵌网页等后续工作见 [ANDROID-NEXT.md](ANDROID-NEXT.md)。
+> 最终验收摘要与剩余阻塞见 [ANDROID-ACCEPTANCE.md](ANDROID-ACCEPTANCE.md)。
 > **本页写现状、构建入口、已知限制与验证记录。** iOS 的对应文档是
 > [IOS.md](IOS.md)。
 
