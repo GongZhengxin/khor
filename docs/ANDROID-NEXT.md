@@ -55,8 +55,10 @@
 1. **SAF 大目录预算**：Kotlin 复制树期间已按实际字节、条目数、深度限制并
    上报失败，与 Rust 的 200 MB / 20,000 条目 / 深度 64 对齐；仍需加复制
    进度/取消/低磁盘处理。
-2. **系统分享**：给原件增加 `ACTION_SEND` / `ACTION_SEND_MULTIPLE`
-   (`ClipData` 只读 URI)，与「打开」「另存」保持三个独立语义。
+2. **系统分享**：已给原件增加独立的「分享」动作（`file_handoff_share`，
+   Kotlin `Intent.ACTION_SEND` + FileProvider 只读 URI + `ClipData`），
+   与「打开」「另存」保持三个独立语义；API 37 上已弹出系统 Sharesheet
+   并列出分享目标（单文件分享；`ACTION_SEND_MULTIPLE` 暂无调用场景）。
 3. **file:// 终端链接**：app 私有 `files/`、`cache/` 下的 URI 已映射到
    FileProvider content URI；远程机器/共享存储路径会明确拒绝。若要让终端
    里的远程路径直接回到应用内预览，需要另做路径解析与预览跳转。

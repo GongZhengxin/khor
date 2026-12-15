@@ -341,13 +341,26 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
   这些 release 产物都含 frontend assets、通过 `apksigner` 与 16 KB
   `zipalign`，但都用 Android **Debug keystore** 签名；生产 keystore、
   Play 分发和真实 arm64 运行仍未验证。这些 release 产物（以及 arm64
-  debug APK）构建自 `fc660d935`，尚未包含随后加入的相机权限 guard；最终
-  交付前需要重跑 ARM64/x86_64 release 构建。
+  debug APK）构建自 `fc660d935`，尚未包含随后加入的相机权限 guard 和
+  系统分享；最终交付前需要重跑 ARM64/x86_64 release 构建。
 - `file://` 终端链接：在 API 37 的 debug 与 release 包上打开
   `file:///data/user/0/io.github.colehank.khor/files/file-link-test.txt`
   时解析为 FileProvider content URI 并弹出系统 ResolverActivity，
   `open_link` 返回成功；`file:///system/etc/hosts` 被明确拒绝为
   `File is outside the app's shared cache`，未出现 FileUriExposedException。
+- **系统分享**：`file_handoff_share` 在 API 37 上对一份完成传输的原件弹出
+  系统 Sharesheet（`com.android.intentresolver/.ChooserActivityLauncher`），
+  列出 Quick Share / Messages / Gmail / Drive / Chrome 等目标；文件以
+  FileProvider 只读 URI + `ClipData` 传递。按返回回到 app 后记录
+  `Foreground ... Resume`。Sharesheet 视为真实离开 app（期间
+  `Background ... Suspend`，不套 `AndroidSystemUiGuard`），避免把“分享给
+  别的 app”误当成权限弹窗。证据：
+  `artifacts/android/emulator/24-api37-share-sheet.png`、
+  `emulator/share-sheet.log`。界面新增 `data-file-share` 按钮
+  （`gui.chat_file_share`），仅在 `file_handoff_share_supported` 为真的
+  Android 上出现。验证包为 `fcf5bada5` 的 debug x64（303,143,370 bytes，
+  SHA-256 `857B65BAE5C6CB9989C06E6EADB3BEA27DD03705F06E15EECA8300BEE9A52532`）；
+  随后提交 `c5d672721` 删除其中一处无效的 guard 包装，分享行为不变。
 - **API 29 旧 WebView**：Android 10 `google_apis` 镜像自带 WebView
   74.0.3729.185。默认 Vite 目标白屏（`Unexpected token ?`）；加
   `chrome74`/polyfill/`largeHeap` 后 JS 可执行但 Tailwind 4 CSS 完全不生效。

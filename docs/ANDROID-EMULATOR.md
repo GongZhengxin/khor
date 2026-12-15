@@ -203,6 +203,21 @@ Home，日志恢复为 `Background ... Suspend`；回到 app 时出现
 `emulator/camera-guard-permission.log`。相机权限弹窗之外的系统选择器
 （SAF、通知权限、另存）仍由现有 `AndroidSystemUiGuard` 命令覆盖。
 
+## 系统分享 Sharesheet
+
+API 37 上与 `host-lab` 重新配对后，用 CDP 调用
+`file_handoff_start`（machine=`host-lab`，path=`F:\khor-adb-tmp\share-test.txt`），
+轮询 `file_handoff_state` 到 `ready=true`，再调用 `file_handoff_share`。
+系统弹出 Sharesheet（`com.android.intentresolver/.ChooserActivityLauncher`），
+显示 “Sharing 1 file” 与文件名，列出 Quick Share / Messages / Gmail / Drive /
+Chrome 等目标；命令返回 `true`。按返回后 app 回到前台并记录
+`Foreground ... Resume`。Sharesheet 打开时记录 `Background ... Suspend`
+（视为真实离开 app，不套 system-UI guard）。
+
+证据：`emulator/24-api37-share-sheet.png`、
+`emulator/share-sheet.log`。验证包为 `fcf5bada5` 的 debug x64；
+`file_handoff_share` 也出现在界面 `data-file-share` 按钮上。
+
 ## 调试备注
 
 - 反复卸载重装会为每次安装生成新的节点身份；测试宿主机上会留下同名
@@ -222,8 +237,8 @@ Home，日志恢复为 `Background ... Suspend`；回到 app 时出现
 - 中文输入法组字、刘海/挖孔几何、横屏、三键/手势导航矩阵。
 - 切 Wi-Fi/蜂窝/飞行模式后的重新入网时长、后台期间网络变化的补报时机。
 - 通知点击回会话、拒绝后再次请求、通知渠道/声音设置。
-- 大目录 SAF 的进度/取消/低磁盘行为；Android 没有系统分享面板；内嵌网页
-  与借网仍是完整迁移的主要缺口。
+- 大目录 SAF 的进度/取消/低磁盘行为；内嵌网页与借网仍是完整迁移的主要
+  缺口。
 - `adjustResize` 与原生 IME 在旧 WebView 上是否可能重复扣减键盘高度、
   横屏左右安全区变量、旧内核/文件系统不支持
   `renameat2(RENAME_NOREPLACE)` 时的身份创建，仍需 API 24–29/真机验证。
