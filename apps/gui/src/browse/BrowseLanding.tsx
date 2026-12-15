@@ -302,6 +302,14 @@ export function BrowseLanding({
     const here = tabs.current.device ? deviceOf(tabs.current.device) : null;
     const avail = reachable(devices);
     const last = lastPageMachine();
+    const lastRow = last ? deviceOf(last) : null;
+    // On a cold start the device table can arrive before the hop probe fills
+    // in (`hop === null`). Falling back to this phone at that instant would
+    // silently retarget every host-lab tab to direct and persist that choice.
+    // Wait for the probe when the exit we are about to use is only unknown;
+    // a genuinely quiet/paused row still falls back as before.
+    if (here && !here.me && !here.paused && here.hop === null) return;
+    if (!here && lastRow && !lastRow.me && !lastRow.paused && lastRow.hop === null) return;
     const pick = (here && avail.some((d) => d.id === here.id) ? here : undefined)
       ?? avail.find((d) => d.id === last)
       ?? avail.find((d) => d.me)
