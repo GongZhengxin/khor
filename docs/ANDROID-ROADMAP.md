@@ -44,6 +44,14 @@
   真机打开 example.com、移动、隐藏、显示、关闭均通过，冷启动 560ms 无
   FATAL。仅 debug arm64、direct exit 测试；borrow/proxy 路径、导航/历史/
   back/IME/事件尚未验证或未实现，`pagesHere` 仍 false，最终产物未重建。
+- **阶段 C2b（第 19 轮，borrow→loopback→proxy 真机 smoke）**：修
+  `a5b0f2174`（Kotlin 接受 `host:port` 形式的 `borrow.addr`）；新 debug
+  arm64 `316B662D…8D17` 在真机经 CDP 调 `open_page(machine=host-lab,
+  url=http://127.0.0.1:8765/)` 返回 `borrow/2adc65f38aa823b3` /
+  `127.0.0.1:34937`，独立 WebView 真实显示 host 本地页面 `KHOR C2 LOOPBACK OK`；
+  close 后覆盖层消失、进程存活、无 FATAL。仍仅 debug/直接 native 命令；
+  前端 flag 未启用，导航/历史/back/IME/事件/生命周期/cookie 隔离仍未完成，
+  最终 release artifacts 未重建。
   见 `ANDROID-NATIVE-PAGES-PLAN.md` 的“实施进展”。
 
 ## 阶段 A：真机验收与 P0 修复（立即，约 1–2 天）

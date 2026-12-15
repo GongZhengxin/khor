@@ -104,9 +104,33 @@
     大小更新（29）；`hide_page` 后主界面恢复（30）；再次 show、`close_page`
     后覆盖层消失、进程仍 18521、无 FATAL（31 + `c2-plugin-smoke.log`）。
   - 该 smoke 的边界：**仅 debug、仅 direct exit**；borrow/proxy/loopback
-    路径未运行验证；未测导航事件/标题/历史/返回键/IME/错误/权限/下载/
+    路径当时未运行验证；未测导航事件/标题/历史/返回键/IME/错误/权限/下载/
     弹窗/生命周期；未启用 `singleExitPages`（pagesHere 仍 false）；最终
-    release artifacts 未重建。手机现停在该 C2 debug arm64 上。
+    release artifacts 未重建。
+- **C2b（第 19 轮，borrow→loopback→proxy 真机 smoke，debug only）**：
+  - 修 `a5b0f2174`：真机首次用 `machine:"host-lab"` 调 `open_page` 报
+    `page proxy must be an http loopback address`。原因：`borrow.addr` 是
+    `host:port`（如 `127.0.0.1:34937`），无 `http://` 前缀，而 Kotlin 校验
+    要求前缀；Rust 失败路径已正确 drop borrow/lease。现 Kotlin 兼容去掉
+    可选 `http://`，仅接受 `127.0.0.1|localhost|[::1]:port`，再用
+    `ProxyConfig.Builder.addProxyRule("http://$proxy")`。
+  - 重打包 debug arm64（265,997,122 bytes，SHA-256 `316B662D…8D17`，
+    v2 + 16KB 对齐；存于 `artifacts/android/c2-smoke/`），临时关 ADB 安装
+    监控重装（21:24:02 成功），恢复开关 ON，配对被保留，新 pid `27201`。
+  - 在 PC（host-lab 本机）用 Node 起 `127.0.0.1:8765` marker 页面
+    `KHOR C2 LOOPBACK OK / served by host 127.0.0.1:8765`。经 CDP 直接调
+    native：`open_page(tab=c2-borrow, machine=host-lab,
+    url=http://127.0.0.1:8765/, at={x:20,y:120,w:380,h:600})` →
+    `{"session":"borrow/2adc65f38aa823b3","addr":"127.0.0.1:34937"}`；
+    `show_page` 后覆盖层**真实显示该 host 页面**（`32-c2-debug-borrow-loopback-ok.png`），
+    无 FATAL/proxy/loopback 错误；`close_page` 返回 ok 后覆盖层消失
+    （`33-c2-debug-borrow-closed.png`，223,707 bytes），进程仍存活，HTTP
+    server 已停止，临时文件清理。证据 `real-device/c2-borrow-smoke.log`。
+  - 仍然只验证了 **debug + CDP 直接调 native 命令**；前端 `singleExitPages`
+    与 `pagesHere` 未启用，未走完整 UI broker 流程；只验证了 host loopback
+    来源（非 loopback 外部站点经 proxy 的行为、导航/历史/返回/IME/错误/
+    Activity 重建/cookie 隔离仍未验证）；最终 release artifacts 未重建，
+    手机现停在 `316B662D…8D17` debug arm64。
 
 ## 关键约束（先记住）
 
