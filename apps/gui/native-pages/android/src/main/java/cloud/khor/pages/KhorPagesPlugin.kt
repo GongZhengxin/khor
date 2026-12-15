@@ -147,6 +147,36 @@ class KhorPagesPlugin(private var activity: Activity) : Plugin(activity) {
         Log.i(TAG, "plugin rebound after Activity recreate; wasDestroyed=$wasDestroyed")
     }
 
+    private fun findFirstWebView(view: View?): WebView? {
+        if (view == null) return null
+        if (view is WebView) return view
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                val found = findFirstWebView(view.getChildAt(i))
+                if (found != null) return found
+            }
+        }
+        return null
+    }
+
+    /**
+     * Tauri's PluginHandle.loaded stays true, so load(webView) is not called
+     * again when Android recreates the Activity. onResume still reaches every
+     * plugin with the new Activity; re-bind to the first WebView in its window
+     * (the newly created Khor main WebView). Normal resumes are no-ops.
+     */
+    override fun onResume(activity: AppCompatActivity) {
+        super.onResume(activity)
+        if (activity !== this.activity) {
+            val web = findFirstWebView(activity.window?.decorView)
+            if (web != null) {
+                rebind(activity, web)
+            } else {
+                Log.w(TAG, "onResume with a new Activity but no WebView found")
+            }
+        }
+    }
+
     /**
      * If the Activity is actually destroyed (configuration change not in
      * configChanges, task finish), release every native page and the
