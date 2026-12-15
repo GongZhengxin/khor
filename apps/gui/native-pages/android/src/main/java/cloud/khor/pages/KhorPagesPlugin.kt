@@ -1,11 +1,15 @@
 package cloud.khor.pages
 
 import android.app.Activity
+import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -21,6 +25,7 @@ import android.webkit.WebViewDatabase
 import android.webkit.WebStorage
 import android.webkit.ValueCallback
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.webkit.ProxyConfig
@@ -35,6 +40,14 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy as NetProxy
+import java.net.URL
+import java.net.URLDecoder
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -433,6 +446,9 @@ class KhorPagesPlugin(private var activity: Activity) : Plugin(activity) {
                 nativePageEvent(tab, "fail", payload)
             }
         }
+        view.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            handleDownload(url, userAgent, contentDisposition, mimetype)
+        }
         // The shim is only ever supplied by Rust for a borrowed page, after
         // the borrow and its loopback lease exist. It is injected without any
         // native JS interface so the page cannot reach Tauri commands.
@@ -444,6 +460,137 @@ class KhorPagesPlugin(private var activity: Activity) : Plugin(activity) {
             }
         }
         return view
+    }
+
+    private fun toastDownload(message: String) {
+        try {
+            activity.runOnUiThread {
+                try { Toast.makeText(activity, message, Toast.LENGTH_LONG).show() } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * Android WebView has no default download UI. Fetch the attachment in a
+     * worker through the active borrow proxy (or directly), using the page's
+     * cookies/UA, and publish it into Downloads via MediaStore on API 29+.
+     * Blob/data URLs and non-HTTP links are rejected with a visible message.
+     */
+    private fun handleDownload(rawUrl: String, agent: String?, contentDisposition: String?, mimetype: String?) {
+        val scheme = Uri.parse(rawUrl).scheme?.lowercase()
+        Log.i(TAG, "download requested url=$rawUrl mime=$mimetype disposition=$contentDisposition proxied=${activeProxy != null}")
+        if (scheme != "http" && scheme != "https") {
+            toastDownload("暂不支持此类型下载")
+            return
+        }
+        val proxyRaw = activeProxy
+        val cookie = try { CookieManager.getInstance().getCookie(rawUrl) } catch (_: Exception) { null }
+        val fallbackAgent = try { WebSettings.getDefaultUserAgent(activity) } catch (_: Exception) { null }
+        Thread {
+            try {
+                val proxy = proxyRaw?.let { downloadProxy(it) }
+                val saved = downloadThroughProxy(rawUrl, agent ?: fallbackAgent, cookie, proxy, mimetype, contentDisposition)
+                Log.i(TAG, "download saved: $saved")
+                toastDownload("已下载：${saved.substringAfterLast('/')}")
+            } catch (e: Exception) {
+                Log.e(TAG, "download failed", e)
+                toastDownload("下载失败：${e.message ?: "未知错误"}")
+            }
+        }.start()
+    }
+
+    private fun downloadProxy(raw: String): NetProxy {
+        val hp = raw.removePrefix("http://").trimEnd('/')
+        val colon = hp.lastIndexOf(':')
+        if (colon <= 0 || colon == hp.length - 1) throw IllegalStateException("invalid download proxy")
+        val port = hp.substring(colon + 1).toIntOrNull() ?: throw IllegalStateException("invalid download proxy port")
+        var host = hp.substring(0, colon)
+        if (host.startsWith("[") && host.endsWith("]")) host = host.substring(1, host.length - 1)
+        return NetProxy(NetProxy.Type.HTTP, InetSocketAddress(host, port))
+    }
+
+    private fun downloadName(disposition: String?, url: String): String {
+        var picked: String? = null
+        if (!disposition.isNullOrBlank()) {
+            val star = Regex("filename\\*\\s*=\\s*([^;]+)", RegexOption.IGNORE_CASE).find(disposition)?.groupValues?.get(1)?.trim()?.trim('"')
+            if (!star.isNullOrBlank()) {
+                val encoded = if (star.contains("''")) star.substringAfter("''") else star
+                picked = try { URLDecoder.decode(encoded, "UTF-8") } catch (_: Exception) { encoded }
+            } else {
+                val plain = Regex("filename\\s*=\\s*\"([^\"]+)\"|filename\\s*=\\s*([^;]+)", RegexOption.IGNORE_CASE).find(disposition)
+                if (plain != null) picked = plain.groupValues[1].ifBlank { plain.groupValues[2] }.trim().trim('"')
+            }
+        }
+        if (picked.isNullOrBlank()) picked = Uri.parse(url).lastPathSegment?.substringBefore('?') ?: "download.bin"
+        val safe = picked.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "_").trim().trimEnd('.').take(120)
+        return if (safe.isBlank() || safe == "." || safe == "..") "download.bin" else safe
+    }
+
+    private fun saveDownload(name: String, mime: String, input: InputStream): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = activity.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
+                put(MediaStore.Downloads.MIME_TYPE, mime)
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val item = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("cannot create download")
+            try {
+                val out = resolver.openOutputStream(item) ?: throw IllegalStateException("no download stream")
+                out.use { output -> input.use { source -> source.copyTo(output, 64 * 1024) } }
+                val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                resolver.update(item, done, null, null)
+                return "Downloads/$name"
+            } catch (e: Exception) {
+                try { resolver.delete(item, null, null) } catch (_: Exception) {}
+                throw e
+            }
+        }
+        val dir = (activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: activity.filesDir).also { it.mkdirs() }
+        val file = File(dir, name)
+        FileOutputStream(file).use { output -> input.use { source -> source.copyTo(output, 64 * 1024) } }
+        return file.absolutePath
+    }
+
+    private fun downloadThroughProxy(
+        rawUrl: String,
+        agent: String?,
+        cookie: String?,
+        proxy: NetProxy?,
+        fallbackMime: String?,
+        fallbackDisposition: String?,
+    ): String {
+        var current = rawUrl
+        for (hop in 0..5) {
+            val opened = if (proxy == null) URL(current).openConnection() else URL(current).openConnection(proxy)
+            val conn = opened as? HttpURLConnection ?: throw IllegalStateException("unsupported download URL")
+            try {
+                conn.connectTimeout = 20_000
+                conn.readTimeout = 30_000
+                conn.instanceFollowRedirects = false
+                conn.useCaches = false
+                if (!agent.isNullOrBlank()) conn.setRequestProperty("User-Agent", agent)
+                conn.setRequestProperty("Accept", "*/*")
+                if (!cookie.isNullOrBlank()) conn.setRequestProperty("Cookie", cookie)
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val location = conn.getHeaderField("Location") ?: throw IllegalStateException("HTTP $code")
+                    if (hop == 5) throw IllegalStateException("too many redirects")
+                    current = URL(URL(current), location).toString()
+                    continue
+                }
+                if (code !in 200..299) throw IllegalStateException("HTTP $code")
+                val mime = (conn.contentType ?: "").substringBefore(';').trim().ifEmpty { fallbackMime ?: "application/octet-stream" }
+                val name = downloadName(conn.getHeaderField("Content-Disposition") ?: fallbackDisposition, current)
+                val input = conn.inputStream ?: throw IllegalStateException("no response body")
+                return saveDownload(name, mime, input)
+            } finally {
+                try { conn.disconnect() } catch (_: Exception) {}
+            }
+        }
+        throw IllegalStateException("too many redirects")
     }
 
     private fun installProxy(proxy: String?, after: () -> Unit) {
