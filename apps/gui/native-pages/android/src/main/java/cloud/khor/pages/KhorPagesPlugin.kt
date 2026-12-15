@@ -451,6 +451,7 @@ class KhorPagesPlugin(private var activity: Activity) : Plugin(activity) {
             override fun onPageFinished(view: WebView, url: String) {
                 val record = records[tab]
                 if (record?.view !== view) return
+                if (url.isNotBlank()) record.url = url
                 nativePageEvent(tab, "finish", url)
                 reportUrl(tab, record, url)
                 reportSteps(tab, record)
@@ -460,12 +461,14 @@ class KhorPagesPlugin(private var activity: Activity) : Plugin(activity) {
                 val record = records[tab]
                 if (record?.view !== view) return
                 if (!url.isNullOrBlank()) reportUrl(tab, record, url)
+                if (!url.isNullOrBlank()) record.url = url
                 reportSteps(tab, record)
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 val record = records[tab]
                 if (record?.view !== view) return
+                if (!url.isNullOrBlank()) record.url = url
                 record.failed = false
                 if (record.visible) view.visibility = View.VISIBLE
                 nativePageEvent(tab, "begin", url ?: "")
@@ -554,12 +557,11 @@ class KhorPagesPlugin(private var activity: Activity) : Plugin(activity) {
             return
         }
         val proxyRaw = activeProxy
-        val cookie = try { CookieManager.getInstance().getCookie(rawUrl) } catch (_: Exception) { null }
         val fallbackAgent = try { WebSettings.getDefaultUserAgent(activity) } catch (_: Exception) { null }
         Thread {
             try {
                 val proxy = proxyRaw?.let { downloadProxy(it) }
-                val saved = downloadThroughProxy(rawUrl, agent ?: fallbackAgent, cookie, proxy, mimetype, contentDisposition)
+                val saved = downloadThroughProxy(rawUrl, agent ?: fallbackAgent, proxy, mimetype, contentDisposition)
                 Log.i(TAG, "download saved: $saved")
                 toastDownload("已下载：${saved.substringAfterLast('/')}")
             } catch (e: Exception) {
@@ -627,7 +629,6 @@ class KhorPagesPlugin(private var activity: Activity) : Plugin(activity) {
     private fun downloadThroughProxy(
         rawUrl: String,
         agent: String?,
-        cookie: String?,
         proxy: NetProxy?,
         fallbackMime: String?,
         fallbackDisposition: String?,
@@ -643,7 +644,8 @@ class KhorPagesPlugin(private var activity: Activity) : Plugin(activity) {
                 conn.useCaches = false
                 if (!agent.isNullOrBlank()) conn.setRequestProperty("User-Agent", agent)
                 conn.setRequestProperty("Accept", "*/*")
-                if (!cookie.isNullOrBlank()) conn.setRequestProperty("Cookie", cookie)
+                val hopCookie = try { CookieManager.getInstance().getCookie(current) } catch (_: Exception) { null }
+                if (!hopCookie.isNullOrBlank()) conn.setRequestProperty("Cookie", hopCookie)
                 val code = conn.responseCode
                 if (code in 300..399) {
                     val location = conn.getHeaderField("Location") ?: throw IllegalStateException("HTTP $code")
