@@ -106,6 +106,20 @@ Android 现在 `pagesHere=false`：`open_page` 拒绝，链接交给系统浏览
 - 通过前不恢复 `pagesHere`。页面桥只允许必要消息，校验来源/main frame/
   tab 代次；外部页面不得注入 Tauri 通用 IPC。
 
+**2026-12-15 第一轮架构验证（一次性探针，未提交产品代码）**：
+在 API 37 / WebView 145 上，用 `androidx.webkit:webkit:1.14.0` 的
+`ProxyController.setProxyOverride("http://127.0.0.1:18088")` 设置进程级代理，
+再新建一个 WebView 加载不可解析的 `http://probe.khor.invalid/hello`；
+宿主机 HTTP 代理经 `adb reverse tcp:18088 tcp:18088` 收到
+`GET http://probe.khor.invalid/hello HTTP/1.1` 并返回页面，WebView 读到
+`PROBE_VIA_PROXY_OK`。同时 Tauri 主 WebView 的 IPC `config` 调用仍成功，
+`clearProxyOverride` 正常返回；探针 WebView 在页面完成后移除。
+证据：`artifacts/android/emulator/proxy-probe.log`、`proxy_probe.py`。
+这验证了「代理是进程级」「主界面 IPC 不经过网络栈」两个关键前提。
+仍待验证：真实 `borrow_web` 隧道上的 HTTP/HTTPS/POST/重定向/WS/WSS、
+切换出口时销毁/重建全部页面与 Cookie/存储隔离、几何/IME/返回键协调、
+下载/上传/弹窗事件、`page_shim` 注入、关闭标签/Activity 重建后的租约释放。
+
 实现建议：独立 `native-pages` Tauri 插件（Kotlin WebView + Rust tab
 生命周期/borrow_web/代理租约），与 `native-files` 分工；几何、返回、
 sheet/deck、下载/上传、弹窗事件按 iOS `phone_page` 行为对齐。

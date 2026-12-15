@@ -144,6 +144,31 @@ ANR 后 Khor 正常；这不是 Khor 的 ANR。模拟器 `-gpu auto` 配合修�
   但 adb shell 在 6 分钟内始终无响应，没有进入可测试界面；已删除该 AVD 与
   镜像，不能算作 app 的验证结果。
 
+## 内嵌网页代理探针（2026-12-15）
+
+为验证 `docs/ANDROID-NEXT.md` P2 的两个硬前提，在 API 37（WebView 145）
+上用一次性探针（未提交到产品代码）做了如下实验：
+
+1. 宿主机启动一个最小 HTTP 代理（`0.0.0.0:18088`，对任何请求返回
+   `PROBE_VIA_PROXY_OK`），并用 `adb reverse tcp:18088 tcp:18088` 把它
+   映射到模拟器的 `127.0.0.1:18088`。
+2. Kotlin 侧用 `androidx.webkit:webkit:1.14.0` 的
+   `ProxyController.setProxyOverride(ProxyConfig.Builder()
+   .addProxyRule("http://127.0.0.1:18088").build(), ...)` 设置进程级代理后，
+   向 `android.R.id.content` 添加第二个 WebView，加载不可解析的
+   `http://probe.khor.invalid/hello`。
+3. 代理日志收到
+   `GET http://probe.khor.invalid/hello HTTP/1.1`，WebView 页面文本为
+   `PROBE_VIA_PROXY_OK`；此时主 Tauri WebView 仍能执行 IPC `config`
+   并返回配置；`clearProxyOverride` 也正常完成。
+
+证据：`emulator/proxy-probe.log`、`emulator/proxy_probe.py`。
+注意：直接访问 `http://10.0.2.2:18088` 时 WebView 超时（同端口从
+`adb shell nc` 可达，原因未定）；改用 `adb reverse` 的
+`127.0.0.1:18088` 后成功。真实 borrow 代理本来就在 app 的
+`127.0.0.1` 上，因此验证形态与目标一致，但仍需在真实 `borrow_web`
+隧道上复验 HTTP/HTTPS/POST/重定向/WS/WSS。
+
 ## 模拟器暴露并修掉的 Android 差异
 
 这些不是编译问题，而是 Android 真机约束，已在模拟器上复现并验证修复：

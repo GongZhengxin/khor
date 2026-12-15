@@ -202,6 +202,11 @@ keystore 或密码。
   `open_page` 仍以 `page-needs-desktop` 拒绝；普通超链接交给系统浏览器；
   浏览器落点和机器卡「借网」不出现。需要经某台电脑的 `localhost` 打开的
   内网页，Android 首版不支持。
+  2026-12-15 的一次性探针验证了 `ProxyController` 进程级代理 + 第二
+  WebView 可通过 `127.0.0.1` 代理加载不可解析主机名，同时 Tauri 主
+  WebView 的 IPC 不受影响（见 [ANDROID-EMULATOR.md](ANDROID-EMULATOR.md)
+  「内嵌网页代理探针」）；`pagesHere` 仍未恢复，真实的 tunnel/borrow、
+  几何/IME/生命周期/Cookie 隔离等见 [ANDROID-NEXT.md](ANDROID-NEXT.md) P2。
 - **PDF/Office**：Android 没有 iOS Quick Look/PDFKit 的原生呈现；
   PDF 走页面里的 PDF 预览或「用其他应用打开」，Office 走页面渲染/提取或
   外部应用。
@@ -264,9 +269,10 @@ keystore 或密码。
   不支持；手机仍不托管会话/本地 agent 执行。若要让手机本地运行 Khor
   Agent 的 MCP 工具，需要进程内 worker 或单独的 native helper（见
   [ANDROID-NEXT.md](ANDROID-NEXT.md)）。
-- **完整迁移缺口**：Android 没有内嵌网页/借网与页面子 WebView；没有系统
-  分享面板；SAF 复制仍无进度/取消 UI；没有生产 release keystore/AAB 与已
-  运行的托管 CI；这些属于完整迁移的后续工作。
+- **完整迁移缺口**：Android 没有内嵌网页/借网与页面子 WebView（代理探针
+  只验证了架构前提）；系统分享已接入（`file_handoff_share`）；SAF 复制
+  仍无进度/取消 UI；没有生产 release keystore/Play 分发与已运行的托管
+  CI；这些属于完整迁移的后续工作。
 
 ## 验证记录
 
