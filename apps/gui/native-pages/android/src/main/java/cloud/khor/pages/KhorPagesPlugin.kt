@@ -170,7 +170,14 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
         settings.mediaPlaybackRequiresUserGesture = true
         if (!agent.isNullOrBlank()) settings.userAgentString = agent
         view.setBackgroundColor(Color.WHITE)
-        view.webChromeClient = WebChromeClient()
+        view.webChromeClient = object : WebChromeClient() {
+            override fun onReceivedTitle(view: WebView, title: String) {
+                val record = records[tab]
+                if (record?.view !== view || title.isBlank() || title == record.reportedTitle) return
+                record.reportedTitle = title
+                nativePageEvent(tab, "title", title)
+            }
+        }
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val allowed = isAllowedNavigation(request.url.toString())
@@ -185,13 +192,6 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                 }
                 return null
-            }
-
-            override fun onReceivedTitle(view: WebView, title: String) {
-                val record = records[tab]
-                if (record?.view !== view || title.isBlank() || title == record.reportedTitle) return
-                record.reportedTitle = title
-                nativePageEvent(tab, "title", title)
             }
 
             override fun onPageFinished(view: WebView, url: String) {
