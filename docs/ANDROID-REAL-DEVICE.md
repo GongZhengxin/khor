@@ -563,3 +563,54 @@
   字段验证；cookie/storage 隔离、弹窗/下载/上传/权限、WS/WebRTC/QUIC、
   Activity 重建/进程死亡清理未做；最终 release artifacts 未重建。
 - 证据：`real-device/c2-error-ux.log`、48–49 截图。
+
+### 追加：C3 跨出口 Cookie/WebStorage 泄漏实测与清库隔离（22:19–22:27，实验 debug）
+
+- **泄漏基线**（`FDE092BC…`，pid 10180）：host-lab 借网打开
+  `https://example.com/`，经外部页 CDP 目标写
+  `document.cookie='khorTest=fromHost'`、`localStorage.khorTest='fromHost'`；
+  经机器 chooser 切 direct EBG-AN00 并重载后，外部目标仍读到两值 → 跨出口
+  共享 confirmed。
+- **尝试 1**（`7d534c424`，APK `84104D21…`）：仅对记录过的外部 origin 调
+  `WebStorage.deleteOrigin`；切换后 cookie 清空但 localStorage 仍
+  `fromDirect` → 此华为 WebView 114 上 deleteOrigin 不可靠。
+- **尝试 2**（`2c0c1ad5c`，APK `45E0C8F2…`）：`WebStorage.deleteAllData()` +
+  立即恢复主应用 prefs；外部清了但主 `khor.test.pref`/`khor.page-machine`
+  变 null（立即恢复被正在完成的 delete 吞掉）。
+- **最终** `63b39d3ce`：`openRecord` 在 records 为空（新出口第一页/最后一页
+  关闭后新开）时 purge：快照主 WebView localStorage 对象；CookieManager
+  removeAllCookies+flush、WebViewDatabase.clearFormData/
+  clearHttpAuthUsernamePassword、WebStorage.deleteAllData；再以快照恢复
+  （立即 + 250ms + 600ms 三次，最后一次完成后才创建新页面）；
+  `clearCache(true)` 在下一个新建 WebView `loadUrl` 前执行。Rust/frontend
+  沿用 `09fd8e38b`，Gradle-only 重建 4s；实验 APK 495,098,655 bytes /
+  SHA-256 `11F670D3B3222CB0C907B3F2BDD7402231DDE06A47E0475AC67FBA9F236E3D18`，
+  v2 签名+zipalign 通过（未归档/非最终）；22:25:34 重装成功并恢复 ADB
+  安装监控 ON；数据保留；冷启动 `TotalTime: 562ms`、pid `28754`、无 FATAL。
+- **最终构建实测**：
+  - 首次打开旧 tab 即清掉旧版本遗留的 example.com localStorage
+    `fromHost/fromDirect`：外部目标 `cookie=""`、`localStorage=null`、
+    `Object.keys(localStorage)=[]`。主 `khor.test.pref=keepme` 恢复；
+    logcat restore attempt 0/1/2 snapshotLen 1289、result `"7/7"`。
+  - host-lab 下写外部 `khorHostOnly=secretHost`、
+    `cookie khorHostCookie=fromHost`，主 `khor.test.pref=keepme2`；UI chooser
+    切 direct EBG-AN00 后：tabs url `https://example.com/`、title
+    `Example Domain`、device EBG-AN00；外部 `cookie=""`、
+    `localStorage(khorHostOnly)=null`、keys=[]；主 `khor.test.pref=keepme2`、
+    `khor.page-machine`=EBG id 保持（restore log snapshotLen 1404、
+    result `"9/9"` 三次）。
+  - 反向 direct→host-lab：写 `khorDirectOnly=secretDirect`、cookie
+    `khorDirectCookie=fromDirect`；切换后外部同样清空，主 testPref 保持
+    `keepme2`、machinePref 更新为 host-lab id。
+  - 证据：`real-device/c2-storage-isolation.log`（本轮为数值/日志证据，
+    未新增截图）；测试主 pref 已删除、测试 tab 经 UI 删除（浏览器空）、CDP
+    forward 移除、ADB 安装监控 ON；手机留在实验 debug `11F670D3…3D18`、
+    pid 28754、前台亮屏。
+- **边界/取舍**：仅实验 debug；removeAllCookies 影响同进程所有 WebView
+  cookie（主应用目前不用 cookie）；主 WebView localStorage 恢复为快照重放，
+  非事务隔离，~850ms 重放窗口内并发写可能丢失；最后 native 页关闭后再开
+  新页也清库（同出口保守登出）；IndexedDB/ServiceWorker/CacheStorage 未
+  独立断言（依赖 deleteAllData），HTTP cache clearCache(true) 未独立测；
+  同出口多标签同时存活时共享存储（预期）；Activity 重建/进程死亡、弹窗/
+  下载/上传/权限、WS/WebRTC/QUIC、生产 keystore/Play/CI 仍未完成；最终
+  release artifacts 未重建。

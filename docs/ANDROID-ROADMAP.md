@@ -107,6 +107,19 @@
   tabs title URL/device 与 failed=null 一致。仅实测 -6 映射；其他错误码
   未逐一注入；cookie 隔离、弹窗/下载/上传/权限、Activity 重建等仍缺；
   最终产物未重建。
+- **阶段 C3a（第 26 轮，跨出口存储泄漏实测 + 清库隔离）**：真机先证实
+  host-lab 借网写入 example.com 的 cookie/localStorage 在切到 direct
+  EBG-AN00 后仍存在；`deleteOrigin` 在 Huawei WebView 114 上清不掉
+  localStorage（cookie 可清），改为 `WebStorage.deleteAllData()` + 清
+  cookies/form/auth，并在清库前快照主应用 tauri.localhost 的 localStorage，
+  于 delete 后立即+250ms+600ms 三次恢复（等最后一次后才打开新页）；
+  `clearCache(true)` 下次新 WebView load 前执行。最终 `63b39d3ce` /
+  实验 debug `11F670D3…3D18`（pid 28754、冷启动562ms）：双向切换
+  host-lab↔direct 后外部 cookie/localStorage 均清空，主应用
+  khor.test.pref/khor.page-machine 保持/恢复（日志 7/7、9/9、9/9）。
+  仍仅实验 debug；主 prefs 恢复非事务、有 850ms 窗口；同一出口关最后一页
+  再开也清（保守登出）；IndexedDB/SW/cache 未独立验证；Activity 重建/
+  进程死亡清理、弹窗/下载/上传/权限、WS/WebRTC/QUIC 仍未做；最终产物未重建。
   见 `ANDROID-NATIVE-PAGES-PLAN.md` 的“实施进展”。
 
 ## 阶段 A：真机验收与 P0 修复（立即，约 1–2 天）
