@@ -50,6 +50,24 @@
     等外部入口、`SessionContent`/`MachineWeb` 的页面 surface（单出口模式下
     它们的 BrowserPane guard 会因 exit 不匹配而拒绝，不会误走旧 proxy）；
     未做 React 运行时/设备测试；无 C2 插件；产物未重建。
+- **C1c（已完成外部入口与 content 页面的单出口路由，flag 默认关闭）**：
+  - `App.tsx`：`openUrlMain` 在 `singleExitPages` 下先按目标设备
+    `await switchPageExitFor(target)`，成功后统一走 browser landing 并
+    `openTab("page", target.id, url, source)`；不进入每标签独立出口的
+    column 路径。`openUrlRef.current` 的所有 URL 入口（终端链接/事件、
+    recent、pin 等）都改走这里；`openContent("page", ...)` 也重定向到
+    `openUrlMain`，不再创建 session 内的独立出口 page tab。
+  - `SessionContent.tsx`：仍可显示已存在的 content page tab，但
+    BrowserPane 的 device/machine/here 改取 broker 共享 exit；单出口模式
+    跳过 `releaseBorrows(..., "content")`；browser navigation/history 仍用
+    tab id。`MobileContentPage`/picker 的新 page tab 创建由 App 入口重定向。
+  - `MachineCard.tsx`：`singleExitPages` 时不显示「借它的网」verb，避免进入
+    独立 owner 的 `MachineWeb`；其 BrowserPane guard 仍是最后一道拒绝。
+  - 回归：`check-page-exit`、`check-page-retention` 10/10、`tsc --noEmit`、
+    `check-mobile --static-only` 通过；worktree（VITE_KHOR_ANDROID_PAGES=1）
+    `vite build` 成功（42.47s）。**未做**组件/浏览器运行时测试、设备测试；
+    MachineWeb 若由非 UI 状态强制打开仍会被 guard 拒绝；无 C2 插件，
+    `pagesHere` 仍 false，产物未重建。
 
 ## 关键约束（先记住）
 

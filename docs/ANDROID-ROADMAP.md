@@ -34,8 +34,10 @@
   `npm run page-exit` 6 组回归；C1b 把 browser landing 的 machine 选择、
   PageField、BrowserPane、PagesKind 接到 `page-exit-wiring.ts`，且用
   `singleExitPages`（Android app + `VITE_KHOR_ANDROID_PAGES=1`）默认关闭；
-  App 外部入口、SessionContent/MachineWeb 页面 surface 尚未接，`pagesHere`
-  仍 false，尚无 C2 插件，产物未重建。
+  C1c 把 App 的 `openUrlMain`/`openUrlRef`/`openContent("page")` 外部入口、
+  SessionContent 已有 page tab 的 BrowserPane 接到共享 exit，并隐藏
+  MachineCard 的借网 verb；仅剩无实机/运行时测试和 C2 插件，`pagesHere`
+  仍 false，产物未重建。
   见 `ANDROID-NATIVE-PAGES-PLAN.md` 的“实施进展”。
 
 ## 阶段 A：真机验收与 P0 修复（立即，约 1–2 天）
