@@ -5179,6 +5179,7 @@ dependencies = [
  "tauri-plugin-barcode-scanner",
  "tauri-plugin-dialog",
  "tauri-plugin-khor-files",
+ "tauri-plugin-khor-pages",
  "tauri-plugin-notification",
  "tauri-plugin-updater",
  "tempfile",
@@ -9519,6 +9520,15 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-khor-files"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
+]
+
+[[package]]
+name = "tauri-plugin-khor-pages"
 version = "0.2.0"
 dependencies = [
  "serde_json",

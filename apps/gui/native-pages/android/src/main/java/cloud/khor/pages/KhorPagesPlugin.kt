@@ -1,0 +1,376 @@
+package cloud.khor.pages
+
+import android.app.Activity
+import android.graphics.Color
+import android.net.Uri
+import android.util.Log
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.core.content.ContextCompat
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import app.tauri.annotation.Command
+import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
+import app.tauri.plugin.Plugin
+import java.io.ByteArrayInputStream
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+private const val TAG = "KhorPages"
+
+@InvokeArg
+class OpenPageArgs {
+    lateinit var tab: String
+    lateinit var url: String
+    var proxy: String? = null
+    var agent: String? = null
+    var shim: String? = null
+    var x: Double = 0.0
+    var y: Double = 0.0
+    var w: Double = 0.0
+    var h: Double = 0.0
+}
+
+@InvokeArg
+class PageTabArgs {
+    lateinit var tab: String
+}
+
+@InvokeArg
+class MovePageArgs {
+    lateinit var tab: String
+    var x: Double = 0.0
+    var y: Double = 0.0
+    var w: Double = 0.0
+    var h: Double = 0.0
+}
+
+private class PageRecord(
+    val view: WebView,
+    var proxy: String?,
+    var url: String,
+) {
+    var visible: Boolean = false
+}
+
+/**
+ * C2 MVP native page owner for Android.
+ *
+ * Android's ProxyController is process-wide, so this plugin enforces the same
+ * single-exit rule as Rust/frontend: while any page is borrowed, a page with a
+ * different (or direct) exit is refused; a proxy is cleared only after the
+ * last borrowed page has been destroyed and the clear callback has completed.
+ *
+ * External pages are fresh WebViews with no Tauri JS interface. Only http(s)
+ * top-level navigation is allowed; file/content subresources are blocked.
+ */
+@TauriPlugin
+class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
+    private var host: ViewGroup? = null
+    private var mainWeb: WebView? = null
+    private val records = HashMap<String, PageRecord>()
+    private var activeProxy: String? = null
+    private var proxyBusy = false
+    private var pendingProxy: String? = null
+    private val pendingOpens = ArrayList<Pair<Invoke, () -> Unit>>()
+
+    private val mainExecutor get() = ContextCompat.getMainExecutor(activity)
+    private val density get() = activity.resources.displayMetrics.density
+
+    override fun load(webView: WebView) {
+        super.load(webView)
+        mainWeb = webView
+        host = webView.parent as? ViewGroup
+    }
+
+    private fun px(css: Double): Int = max(0, (css * density).roundToInt())
+
+    private fun isHostUrl(raw: String): Boolean {
+        val uri = Uri.parse(raw)
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") return false
+        val host = uri.host?.lowercase() ?: return false
+        return host != "tauri.localhost" && host != "ipc.localhost" && !host.endsWith(".tauri.localhost")
+    }
+
+    private fun isAllowedNavigation(raw: String?): Boolean {
+        if (raw.isNullOrBlank() || raw == "about:blank") return true
+        return isHostUrl(raw)
+    }
+
+    private fun pageHost(): ViewGroup? {
+        val parent = host ?: (mainWeb?.parent as? ViewGroup)
+        if (parent != null) host = parent
+        return parent
+    }
+
+    private fun newLayout(parent: ViewGroup, x: Int, y: Int, w: Int, h: Int): ViewGroup.MarginLayoutParams {
+        val lp: ViewGroup.MarginLayoutParams = if (parent is FrameLayout) FrameLayout.LayoutParams(w, h) else ViewGroup.MarginLayoutParams(w, h)
+        lp.width = w
+        lp.height = h
+        lp.leftMargin = x
+        lp.topMargin = y
+        return lp
+    }
+
+    private fun place(record: PageRecord, x: Double, y: Double, w: Double, h: Double) {
+        val parent = record.view.parent as? ViewGroup ?: return
+        val lp = newLayout(parent, px(x), px(y), px(w), px(h))
+        record.view.layoutParams = lp
+        record.view.requestLayout()
+    }
+
+    private fun createView(agent: String?, shim: String?): WebView {
+        val view = WebView(activity)
+        val settings = view.settings
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.javaScriptCanOpenWindowsAutomatically = false
+        settings.setSupportMultipleWindows(false)
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        settings.mediaPlaybackRequiresUserGesture = true
+        if (!agent.isNullOrBlank()) settings.userAgentString = agent
+        view.setBackgroundColor(Color.WHITE)
+        view.webChromeClient = WebChromeClient()
+        view.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val allowed = isAllowedNavigation(request.url.toString())
+                if (!allowed) Log.w(TAG, "blocked navigation ${request.url}")
+                return !allowed
+            }
+
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val scheme = request.url.scheme?.lowercase()
+                if (scheme == "file" || scheme == "content" || scheme == "android.resource") {
+                    Log.w(TAG, "blocked resource ${request.url}")
+                    return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                }
+                return null
+            }
+        }
+        // The shim is only ever supplied by Rust for a borrowed page, after
+        // the borrow and its loopback lease exist. It is injected without any
+        // native JS interface so the page cannot reach Tauri commands.
+        if (!shim.isNullOrBlank() && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            try {
+                WebViewCompat.addDocumentStartJavaScript(view, shim, setOf("*"))
+            } catch (e: Exception) {
+                Log.w(TAG, "document-start shim was not installed", e)
+            }
+        }
+        return view
+    }
+
+    private fun installProxy(proxy: String?, after: () -> Unit) {
+        proxyBusy = true
+        pendingProxy = proxy
+        val controller = ProxyController.getInstance()
+        val callback = Runnable {
+            proxyBusy = false
+            activeProxy = proxy
+            val ready = ArrayList(pendingOpens)
+            pendingOpens.clear()
+            pendingProxy = null
+            after()
+            for ((invoke, op) in ready) {
+                try {
+                    op()
+                } catch (e: Exception) {
+                    invoke.reject(e.message ?: "page open failed")
+                }
+            }
+        }
+        try {
+            if (proxy == null) {
+                controller.clearProxyOverride(mainExecutor, callback)
+            } else {
+                val config = ProxyConfig.Builder()
+                    .addProxyRule("http://$proxy")
+                    .build()
+                controller.setProxyOverride(config, mainExecutor, callback)
+            }
+        } catch (e: Exception) {
+            proxyBusy = false
+            pendingProxy = null
+            pendingOpens.clear()
+            throw e
+        }
+    }
+
+    private fun openRecord(invoke: Invoke, args: OpenPageArgs, proxy: String?, url: String) {
+        try {
+            val parent = pageHost()
+            if (parent == null) {
+                invoke.reject("main webview is not attached")
+                return
+            }
+            val existing = records[args.tab]
+            if (existing != null) {
+                if (existing.proxy != proxy) {
+                    invoke.reject("page exit mismatched; close pages before switching proxy")
+                    return
+                }
+                place(existing, args.x, args.y, args.w, args.h)
+                if (existing.url != url) {
+                    existing.url = url
+                    existing.view.loadUrl(url)
+                }
+                invoke.resolve(JSObject())
+                return
+            }
+            val view = createView(args.agent, args.shim)
+            val record = PageRecord(view, proxy, url)
+            records[args.tab] = record
+            view.visibility = View.INVISIBLE
+            parent.addView(view, newLayout(parent, px(args.x), px(args.y), px(args.w), px(args.h)))
+            view.loadUrl(url)
+            invoke.resolve(JSObject())
+        } catch (e: Exception) {
+            Log.e(TAG, "page record open failed", e)
+            records.remove(args.tab)?.let { record ->
+                (record.view.parent as? ViewGroup)?.removeView(record.view)
+                record.view.destroy()
+            }
+            invoke.reject(e.message ?: "page open failed")
+        }
+    }
+
+    @Command
+    fun openPage(invoke: Invoke) {
+        val args = invoke.parseArgs(OpenPageArgs::class.java)
+        activity.runOnUiThread {
+            try {
+                if (!isHostUrl(args.url)) {
+                    invoke.reject("only http(s) pages are allowed")
+                    return@runOnUiThread
+                }
+                val wanted = args.proxy?.trim()?.takeIf { it.isNotEmpty() }
+                if (wanted != null && !wanted.startsWith("http://")) {
+                    invoke.reject("page proxy must be an http loopback address")
+                    return@runOnUiThread
+                }
+                val existing = records[args.tab]
+                if (existing != null && existing.proxy != wanted) {
+                    invoke.reject("page exit mismatched; close pages before switching proxy")
+                    return@runOnUiThread
+                }
+                if (proxyBusy) {
+                    if (pendingProxy != wanted) {
+                        invoke.reject("page exit mismatched while a proxy is being installed")
+                        return@runOnUiThread
+                    }
+                    pendingOpens.add(invoke to { openRecord(invoke, args, wanted, args.url) })
+                    return@runOnUiThread
+                }
+                if (wanted != activeProxy) {
+                    if (records.isNotEmpty()) {
+                        invoke.reject("page exit mismatched; close pages before switching proxy")
+                        return@runOnUiThread
+                    }
+                    installProxy(wanted) { openRecord(invoke, args, wanted, args.url) }
+                    return@runOnUiThread
+                }
+                openRecord(invoke, args, wanted, args.url)
+            } catch (e: Exception) {
+                Log.e(TAG, "openPage failed", e)
+                invoke.reject(e.message ?: "page open failed")
+            }
+        }
+    }
+
+    @Command
+    fun movePage(invoke: Invoke) {
+        val args = invoke.parseArgs(MovePageArgs::class.java)
+        activity.runOnUiThread {
+            try {
+                records[args.tab]?.let { place(it, args.x, args.y, args.w, args.h) }
+                invoke.resolve(JSObject())
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: "page move failed")
+            }
+        }
+    }
+
+    @Command
+    fun hidePage(invoke: Invoke) {
+        val args = invoke.parseArgs(PageTabArgs::class.java)
+        activity.runOnUiThread {
+            try {
+                records[args.tab]?.let {
+                    it.visible = false
+                    it.view.visibility = View.GONE
+                }
+                mainWeb?.requestFocus()
+                invoke.resolve(JSObject())
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: "page hide failed")
+            }
+        }
+    }
+
+    @Command
+    fun showPage(invoke: Invoke) {
+        val args = invoke.parseArgs(PageTabArgs::class.java)
+        activity.runOnUiThread {
+            try {
+                records[args.tab]?.let {
+                    it.visible = true
+                    it.view.visibility = View.VISIBLE
+                    it.view.bringToFront()
+                    it.view.requestFocus()
+                }
+                invoke.resolve(JSObject())
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: "page show failed")
+            }
+        }
+    }
+
+    @Command
+    fun closePage(invoke: Invoke) {
+        val args = invoke.parseArgs(PageTabArgs::class.java)
+        activity.runOnUiThread {
+            try {
+                val record = records.remove(args.tab)
+                if (record != null) {
+                    record.visible = false
+                    (record.view.parent as? ViewGroup)?.removeView(record.view)
+                    record.view.stopLoading()
+                    record.view.loadUrl("about:blank")
+                    record.view.destroy()
+                }
+                val borrowedLeft = records.values.any { it.proxy != null }
+                if (!borrowedLeft && activeProxy != null) {
+                    if (proxyBusy) {
+                        invoke.reject("page proxy is busy")
+                        return@runOnUiThread
+                    }
+                    proxyBusy = true
+                    ProxyController.getInstance().clearProxyOverride(mainExecutor, Runnable {
+                        proxyBusy = false
+                        activeProxy = null
+                        invoke.resolve(JSObject())
+                    })
+                } else {
+                    invoke.resolve(JSObject())
+                }
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: "page close failed")
+            }
+        }
+    }
+}

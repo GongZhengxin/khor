@@ -3922,7 +3922,68 @@ async fn open_page(
         rx.await.map_err(|e| e.to_string())??;
         Ok(borrow)
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    {
+        want_page(&tab, true);
+        let direct = machine.is_empty();
+        let borrow = if direct {
+            khor_gui_core::web::WebBorrow {
+                session: String::new(),
+                addr: String::new(),
+            }
+        } else {
+            khor_gui_core::web::borrow_web(&Node::root_from_env(), &machine).await?
+        };
+        let parsed: tauri::Url = url.parse().map_err(|_| format!("not a url: {url}"))?;
+        let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+        if !matches!(parsed.scheme(), "http" | "https")
+            || host == "tauri.localhost"
+            || host == "ipc.localhost"
+            || host.ends_with(".tauri.localhost")
+        {
+            if !direct {
+                let _ = khor_gui_core::web::drop_web_borrow(&Node::root_from_env(), &borrow.session).await;
+            }
+            return Err("only http(s) pages outside khor's own origin are allowed".into());
+        }
+        let loopback = if !direct {
+            if let Some((host, port)) = khor_gui_core::web::loopback_of(&url) {
+                Some(khor_gui_core::web::hold_loopback(&host, port, &borrow.addr).await?)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(lease) = loopback {
+            android_pages::keep_loopback(&tab, lease);
+        }
+        let proxy = (!direct).then_some(borrow.addr.as_str());
+        let browser_agent = if direct { None } else { as_a_browser(&agent) };
+        let shim = if direct { None } else { Some(khor_gui_core::web::PAGE_SHIM) };
+        if let Err(error) = tauri_plugin_khor_pages::open(
+            &app,
+            &tab,
+            &url,
+            proxy,
+            browser_agent.as_deref(),
+            shim,
+            at.x,
+            at.y,
+            at.w,
+            at.h,
+        )
+        .await
+        {
+            android_pages::forget(&tab);
+            if !direct {
+                let _ = khor_gui_core::web::drop_web_borrow(&Node::root_from_env(), &borrow.session).await;
+            }
+            return Err(error);
+        }
+        Ok(borrow)
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
         let _ = (app, tab, machine, url, at, agent);
         Err(khor_catalog::msg::page_needs_desktop().into())
@@ -3938,7 +3999,9 @@ fn move_page(app: tauri::AppHandle, tab: String, at: PageBox) -> Result<(), Stri
             phone_page::place(pw.inner() as *mut objc2::runtime::AnyObject, &tab, at)
         });
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    tauri_plugin_khor_pages::move_page(&app, &tab, at.x, at.y, at.w, at.h)?;
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let _ = (app, tab, at);
     Ok(())
 }
@@ -3946,11 +4009,13 @@ fn move_page(app: tauri::AppHandle, tab: String, at: PageBox) -> Result<(), Stri
 #[cfg(not(desktop))]
 #[tauri::command]
 fn hide_page(app: tauri::AppHandle, tab: String) -> Result<(), String> {
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     want_page(&tab, false);
     #[cfg(target_os = "ios")]
     let _ = app.run_on_main_thread(move || phone_page::hide(&tab, true));
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    tauri_plugin_khor_pages::hide_page(&app, &tab)?;
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let _ = (app, tab);
     Ok(())
 }
@@ -3958,11 +4023,16 @@ fn hide_page(app: tauri::AppHandle, tab: String) -> Result<(), String> {
 #[cfg(not(desktop))]
 #[tauri::command]
 fn close_page(app: tauri::AppHandle, tab: String) -> Result<(), String> {
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     forget_page(&tab);
     #[cfg(target_os = "ios")]
     let _ = app.run_on_main_thread(move || phone_page::close(&tab));
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    {
+        android_pages::forget(&tab);
+        tauri_plugin_khor_pages::close_page(&app, &tab)?;
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let _ = (app, tab);
     Ok(())
 }
@@ -3970,11 +4040,13 @@ fn close_page(app: tauri::AppHandle, tab: String) -> Result<(), String> {
 #[cfg(not(desktop))]
 #[tauri::command]
 fn show_page(app: tauri::AppHandle, tab: String) -> Result<(), String> {
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     want_page(&tab, true);
     #[cfg(target_os = "ios")]
     let _ = app.run_on_main_thread(move || phone_page::hide(&tab, false));
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    tauri_plugin_khor_pages::show_page(&app, &tab)?;
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let _ = (app, tab);
     Ok(())
 }
@@ -6122,6 +6194,8 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     #[cfg(target_os = "android")]
     let builder = builder.plugin(tauri_plugin_khor_files::init());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_khor_pages::init());
     // 加入网络's 扫码 (docs/IOS.md 第三步): the camera reads a pairing
     // ticket's QR code on a phone. Its grant is `capabilities/scan.json`;
     // whether the face draws the entry at all is `scanner_here`.
@@ -6860,6 +6934,8 @@ mod page_trust;
 mod phone_files;
 #[cfg(target_os = "ios")]
 mod phone_page;
+#[cfg(target_os = "android")]
+mod android_pages;
 #[cfg(target_os = "ios")]
 mod phone_pdf;
 #[cfg(target_os = "ios")]
