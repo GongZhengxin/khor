@@ -262,8 +262,9 @@ Chrome 等目标；命令返回 `true`。按返回后 app 回到前台并记录
 （视为真实离开 app，不套 system-UI guard）。
 
 证据：`emulator/24-api37-share-sheet.png`、
-`emulator/share-sheet.log`。验证包为 `fcf5bada5` 的 debug x64；
-`file_handoff_share` 也出现在界面 `data-file-share` 按钮上。
+`emulator/share-sheet.log`。弹窗实测包为 `fcf5bada5` 的 debug x64；
+`file_handoff_share` 也出现在界面 `data-file-share` 按钮上。最终产物已统一
+重建自 `c5d672721`，并在最终 x64 release 上确认 share 能力为 true。
 
 ## 调试备注
 
@@ -273,6 +274,10 @@ Chrome 等目标；命令返回 `true`。按返回后 app 回到前台并记录
 - 模拟器的相机预览是黑屏；已验证相机权限弹窗、权限被拒 UI、guard 释放
   与扫码页挂载，但没有可扫的画面。若需要，可用「Photos」入口配一张
   二维码图片验证图片识别路径。
+- 模拟器刚启动的 1–2 分钟内，Launcher / TTS / Photos 等系统应用以及
+  Khor 可能出现 ANR 或短暂白屏（logcat 有 `ANR in ...`）。等系统稳定后
+  重新启动 app 即可正常验收；最终一轮 release 验证时复现过，不是 app
+  回归。
 
 ## 还没在模拟器/真机过完
 

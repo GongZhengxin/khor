@@ -293,11 +293,11 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
 - Rust：`x86_64-linux-android` 与 `aarch64-linux-android` 的 `khor-gui`
   库均编译通过；Kotlin/Gradle `assembleUniversalDebug` 两个 ABI 均通过。
 - `x86_64` 调试 APK（模拟器验收包，`.so` 已 strip 调试符号）：
-  303,126,986 bytes；SHA-256
-  `FEACE862BCBCD2DB965231C8553718F0D3B7B08AA6DD469DE46FCD302F314293`。
+  303,143,370 bytes；SHA-256
+  `664D74FAB48C14D15D03FFAEB6DC9A26A5BD361217F70946F27B697B2DFF57E5`。
 - `aarch64` 调试 APK（真机安装包，`.so` 已 strip 调试符号）：
-  265,198,022 bytes；SHA-256
-  `D2DF709055419F63F09557A8C7868B1343F0626C41B865328D28AE1F173548CF`。
+  265,787,846 bytes；SHA-256
+  `B24858AFDD1D098FE6CDA8112604A4D2EDE916F2B8C7AE1155484A920B545931`。
 - APK 检查：`aapt2 dump badging` 为 `io.github.colehank.khor`、versionName
   `0.2.0`、versionCode `2000`、minSdk `24`、targetSdk `37`；权限含
   INTERNET / ACCESS_NETWORK_STATE / CAMERA / POST_NOTIFICATIONS / VIBRATE；
@@ -332,27 +332,29 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
   `camera-guard-permission.log`（验证包为上面的 x86_64 调试 APK）。
 - `x86_64` release 冒烟 APK（AGP 9.3 `optimization.enable=true`，R8 代码/
   资源优化；用 Android Debug keystore 签名，**不是生产 release 密钥**）：
-  202,446,705 bytes；SHA-256
-  `D08C7025134144615FFAB90E6154007D01F2A354804EA204CE1BF4F1977020BD`；
+  203,036,529 bytes；SHA-256
+  `E06D833774F993918B7FEDAF6AAFC45FDA121C6F02444D06C3797C7ECFDBCF56`；
   `apksigner verify` 与 16 KB `zipalign` 通过。R8 mapping 中
   `cloud.khor.files.KhorFilesPlugin` 保持原名；API 37/16 KB 上安装、冷启动、
   `KhorApplication` 环境、`tabs_open`、`notify_finished`（通知栏出现
   `Khor release` / `R8 notification test`）、`term_pick_folders`（取消返回
   `[]`）与飞行模式网络回调（`usable=false/true`）均正常，`_mcp_worker`
-  崩溃计数为 0。另构建了：
-  - arm64 release 冒烟 APK：`185,751,405` bytes，SHA-256
-    `D4DAF356CD12055167A30BD71B4F716E0F76FD7976CADCFCB18CD99C20F9D0EF`；
-  - 双 ABI universal release APK（arm64-v8a + x86_64）：`370,038,964` bytes，
-    SHA-256 `0031FAFFE31D0F81972A446EBF8B53BDC5C8AA86B396D6AD3CAC2B66FF783F50`；
-  - 双 ABI universal AAB：`168,897,561` bytes，SHA-256
-    `50254BC2FA6C99F1B84287000A096CF8F7A0BBD043878A5B8EBA15F03F5B106E`；
-  - 早前的 x86_64 AAB 冒烟：`95,984,116` bytes，SHA-256
-    `D1B33B79D3398E900194FD05C5150B0A6B28CF59AF42DC25149D671216E4C4A3`。
+  崩溃计数为 0。最终一轮重建后的 x64 release 在 API 37 上再次验证冷启动、
+  `host-lab` Direct、`tabs_open`、`notify_finished`（通知栏
+  `Khor final release`）与 `file_handoff_share_supported=true`，
+  `_mcp_worker` 仍为 0（模拟器刚启动的 1–2 分钟内容易系统级 ANR/白屏，
+  等稳定后重启 app 正常，不是 app 回归）。另构建了：
+  - arm64 release 冒烟 APK：`185,784,173` bytes，SHA-256
+    `56FF9BB09B93262CCED3E49FE8F79F4FCCBADE2E8709042ED6FF14CD71707BCF`；
+  - 双 ABI universal release APK（arm64-v8a + x86_64）：`370,645,172` bytes，
+    SHA-256 `1E88FD65963AD7704855145339A9B5B2355862FC53C59252D8AF2E88DD02A58A`；
+  - 双 ABI universal AAB：`169,166,240` bytes，SHA-256
+    `7F95F4D4C42CBA95BE44C62014442ABC1502A42804811ED71FE55C100D3F9A00`。
   这些 release 产物都含 frontend assets、通过 `apksigner` 与 16 KB
   `zipalign`，但都用 Android **Debug keystore** 签名；生产 keystore、
-  Play 分发和真实 arm64 运行仍未验证。这些 release 产物（以及 arm64
-  debug APK）构建自 `fc660d935`，尚未包含随后加入的相机权限 guard 和
-  系统分享；最终交付前需要重跑 ARM64/x86_64 release 构建。
+  Play 分发和真实 arm64 运行仍未验证。最终一轮统一重建自 `c5d672721`
+  （含相机权限 guard + 系统分享）；旧的 x86_64-only AAB 冒烟已被
+  universal AAB 取代。
 - `file://` 终端链接：在 API 37 的 debug 与 release 包上打开
   `file:///data/user/0/io.github.colehank.khor/files/file-link-test.txt`
   时解析为 FileProvider content URI 并弹出系统 ResolverActivity，
@@ -368,9 +370,12 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
   `artifacts/android/emulator/24-api37-share-sheet.png`、
   `emulator/share-sheet.log`。界面新增 `data-file-share` 按钮
   （`gui.chat_file_share`），仅在 `file_handoff_share_supported` 为真的
-  Android 上出现。验证包为 `fcf5bada5` 的 debug x64（303,143,370 bytes，
-  SHA-256 `857B65BAE5C6CB9989C06E6EADB3BEA27DD03705F06E15EECA8300BEE9A52532`）；
-  随后提交 `c5d672721` 删除其中一处无效的 guard 包装，分享行为不变。
+  Android 上出现。Sharesheet 弹窗的实测包为 `fcf5bada5` 的 debug x64
+  （303,143,370 bytes，SHA-256
+  `857B65BAE5C6CB9989C06E6EADB3BEA27DD03705F06E15EECA8300BEE9A52532`）；
+  随后提交 `c5d672721` 删除其中一处无效的 guard 包装，分享行为不变，最终
+  产物已统一重建自 `c5d672721`，并在最终 x64 release 上确认
+  `file_handoff_share_supported=true`。
 - **API 29 旧 WebView**：Android 10 `google_apis` 镜像自带 WebView
   74.0.3729.185。默认 Vite 目标白屏（`Unexpected token ?`）；加
   `chrome74`/polyfill/`largeHeap` 后 JS 可执行但 Tailwind 4 CSS 完全不生效。

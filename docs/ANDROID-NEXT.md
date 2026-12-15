@@ -129,7 +129,9 @@ Android 现在 `pagesHere=false`：`open_page` 拒绝，链接交给系统浏览
 而用解析到 `127.0.0.1` 的域名（`127.0.0.1.nip.io`）则正常经 borrow 到达
 宿主机回环服务。Android 原生页面必须有显式 loopback 方案（例如像 iOS 的
 `hold_loopback` 在本机转发，或调整 ProxyConfig 的 bypass 规则），不能假设
-代理会接管 `127.0.0.1`。仍未验证：HTTPS/CONNECT、POST、重定向、WS/WSS、
+代理会接管 `127.0.0.1`；`khor_gui_core::web::hold_loopback` 已有实现并
+被 iOS 使用，Android 可直接复用（它在本机绑定同端口并带 CONNECT 穿过
+借网代理）。仍未验证：HTTPS/CONNECT、POST、重定向、WS/WSS、
 Cookie/存储隔离、几何/IME/返回键、切换出口时重建、下载/上传与 shim 注入。
 
 实现建议：独立 `native-pages` Tauri 插件（Kotlin WebView + Rust tab
