@@ -917,3 +917,40 @@
   POST 后 back/forward、reload、pushState/重定向的 URL 跟踪未逐项实测；
   其他 C3/C4/Tauri/生产 keystore/Play/CI 与最终 release artifacts 重建
   仍未完成。
+
+### 追加：第 32 轮最终产物重建与默认构建真机 smoke（2026-12-15/16）
+
+- 旧 `4f8902407` 最终产物归档到 `artifacts/android/previous-4f8902407/`。
+  新最终 APK/AAB 从 main HEAD `218ae7137`（功能代码 `9fe159c69`，C1–C4）
+  默认构建：未设 `VITE_KHOR_ANDROID_PAGES`，Android `singleExitPages`/
+  `pagesHere=false`，最终包不提供浏览器入口。构建详情
+  `artifacts/android/final-rebuild.log`，各 APK `verification-*.txt`。
+- 最终产物：debug arm64 266,050,049 bytes `D75C137D…7ED4`（debug 签名）；
+  debug x86_64 303,454,725 bytes `B3840736…4554`；release-test arm64
+  186,008,764 bytes `7F13CE0E…B17A`；release-test x86_64 203,277,488 bytes
+  `D4BE29A6…6C53`；universal release APK 371,000,819 bytes `F7D0426D…3AC7`；
+  universal AAB 169,370,676 bytes `276B2643…3A67`（JDK17 jarsigner +
+  debug keystore，META-INF/ANDROIDD.*，verify exit 0）。全部 versionCode
+  2000 / versionName 0.2.0 / minSdk24 / targetSdk37；APK v2 验签与 16KB
+  zipalign 通过；universal APK/AAB 确认含 arm64-v8a 与 x86_64 两套 lib。
+- 真机 smoke（HUAWEI EBG-AN00）：
+  - **最终 debug arm64**：00:13:48 临时关 ADB 安装监控重装成功并恢复 ON；
+    force-stop 冷启动 COLD 545ms、pid 1787、主 Activity 前台、无 FATAL。
+    旧实验会话遗留的浏览器路由仍显示空浏览器列表，但“更多”菜单只有
+    “我的 khor”“设置”，**无浏览器入口**；UA 含 Android 12；真实/脚本点
+    底部“机器”显示 DESKTOP-9LUBJNL 10ms、EBG-AN00 本机、host-lab 13ms
+    直连，simulators 不通；点“会话”显示会话列表。截图 60。
+  - **最终 release-test arm64**：00:14:43 覆盖安装成功（同一 debug 证书）；
+    force-stop 冷启动 COLD 227ms、Displayed MainActivity +227ms、pid 4827、
+    无 FATAL。`dumpsys package` flags 无 DEBUGGABLE，versionName 0.2.0。
+    截图 61 为会话页；真实 adb 点底部“机器”(158,2242) 后截图 62 显示
+    machines 列表（DESKTOP-9LUBJNL 16ms、EBG-AN00 本机、host-lab 14ms
+    直连、simulators 不通）；底部无浏览器入口。手机最后停在此 release-test
+    arm64、前台机器页、pid 4827；ADB 监控 ON、font_scale 1.0；测试截图/
+    ui.xml 清理，CDP forward 移除。
+- **边界**：debug x86_64、release-test x86_64、universal APK/AAB 本轮只做
+  静态验证，未在模拟器/真机重跑；release 包仍 Debug keystore 冒烟签名，
+  不是生产发布包（无生产 keystore/Play/托管 CI）。最终默认构建不开放
+  Android 浏览器入口，C1–C4 只在实验 flag debug 包验证；Tauri 隐藏
+  WebView、C3a 存储取舍、HTTPS 权限/媒体、下载/上传边界、多窗口缺失及
+  实体相机实时扫码、长后台/锁屏、长断网、横屏终端、通知点击等旧缺口仍在。

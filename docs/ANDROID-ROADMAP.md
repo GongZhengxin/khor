@@ -203,6 +203,23 @@
   page-icon fetch，非 WebView reload。仅 HTTP LAN 单文件/单字段；无
   cookie/auth、多文件、大文件/进度/取消、HTTPS、POST 后导航边界实测；
   其他 C3/C4/Tauri/生产签名 CI 与最终产物重建仍缺。
+- **发布硬化（第 32 轮，当前 HEAD 最终产物重建 + 默认构建真机 smoke）**：
+  旧 `4f8902407` 最终产物归档到 `artifacts/android/previous-4f8902407/`。
+  从 main HEAD `218ae7137`（代码 `9fe159c69`，C1–C4）**默认 flag OFF**
+  重新构建 6 个最终包：debug arm64 266,050,049 bytes `D75C137D…7ED4`、
+  debug x86_64 303,454,725 `B3840736…4554`、release-test arm64
+  186,008,764 `7F13CE0E…B17A`、release-test x86_64 203,277,488 `D4BE29A6…6C53`、
+  universal release APK 371,000,819 `F7D0426D…3AC7`、universal AAB
+  169,370,676 `276B2643…3A67`（debug keystore，release 仅冒烟签名）。
+  全部 versionCode2000/0.2.0/minSdk24/targetSdk37；APK v2+16KB zipalign
+  通过，AAB jarsigner verify exit0；universal APK/AAB 含两 ABI。真机：
+  最终 debug arm64 安装冷启动 COLD545ms pid1787，无 FATAL，机器/会话/
+  菜单正常且无浏览器入口（pagesHere=false，截图60）；最终 release-test
+  arm64 覆盖安装冷启动 COLD227ms pid4827，flags 无 DEBUGGABLE，机器页
+  正常（截图61/62）。边界：x64 APK/universal APK/AAB 仅静态验证未在
+  模拟器重跑；无生产 keystore/Play/托管 CI；最终包不含 Android 浏览器
+  入口，C1–C4 仅 flag 实验包验证；旧缺口仍在。详见
+  `artifacts/android/final-rebuild.log`。
   见 `ANDROID-NATIVE-PAGES-PLAN.md` 的“实施进展”。
 
 ## 阶段 A：真机验收与 P0 修复（立即，约 1–2 天）

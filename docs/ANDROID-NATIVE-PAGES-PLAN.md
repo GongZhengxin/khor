@@ -7,6 +7,18 @@
 
 ## 实施进展
 
+- **第 32 轮最终产物重建（当前状态）**：旧 `4f8902407` 最终产物归档到
+  `artifacts/android/previous-4f8902407/`；从 main HEAD `218ae7137`
+  （代码 `9fe159c69`，含 C1–C4）以**默认 flag OFF**重建 6 个最终包
+  （debug/release arm64 与 x86_64、universal APK/AAB），AS 构建与验证
+  见 `artifacts/android/final-rebuild.log` 及 `verification-*.txt`。
+  最终默认构建中 `singleExitPages`/`pagesHere=false`（Android 不提供
+  浏览器入口）；C1–C4 只在实验 flag debug 包验证。最终 debug arm64
+  （266,050,049 bytes `D75C137D…7ED4`）真机冷启动 COLD545ms pid1787、
+  release-test arm64（186,008,764 bytes `7F13CE0E…B17A`，debug cert）
+  覆盖安装冷启动 COLD227ms pid4827，flags 无 DEBUGGABLE；会话/机器页
+  正常且无浏览器入口（截图 60–62）。x64/universal/AAB 仅静态验证，未在
+  模拟器重跑；release 仍是 debug keystore 冒烟签名，无生产签名/Play/CI。
 - **C1a（已完成，仅核心/测试；尚未接 UI，`pagesHere` 仍 false）**：
   - 新增 `src/lib/page-exit.ts`：`PageExit`/`PageExitSnapshot`/
     `PageExitBroker`（串行 switch、epoch 递增并在切换开始即失效旧出口、
