@@ -258,8 +258,12 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
                     invoke.reject("only http(s) pages are allowed")
                     return@runOnUiThread
                 }
-                val wanted = args.proxy?.trim()?.takeIf { it.isNotEmpty() }
-                if (wanted != null && !wanted.startsWith("http://")) {
+                // Rust passes borrow.addr as host:port; older callers may
+                // include the scheme. Normalize to host:port and accept only
+                // a loopback address before handing it to ProxyController.
+                val rawProxy = args.proxy?.trim()?.takeIf { it.isNotEmpty() }
+                val wanted = rawProxy?.removePrefix("http://")
+                if (wanted != null && !Regex("^(127\\.0\\.0\\.1|localhost|\\[::1\\]):\\d+$").matches(wanted)) {
                     invoke.reject("page proxy must be an http loopback address")
                     return@runOnUiThread
                 }
