@@ -28,10 +28,14 @@
   终端执行成功。阶段 A 仍未完成的是实体摄像头实时对二维码扫描、锁屏/
   30 分钟后台/进程被杀恢复、长断网或网络漫游、横屏行为确认。
 
-- **阶段 C1a（第 15 轮，已完成核心/测试）**：`src/lib/page-exit.ts` 的
+- **阶段 C1a/C1b（第 15–16 轮，已完成核心与 landing-only 接线）**：`src/lib/page-exit.ts` 的
   `PageExitBroker`（单出口、串行切换、epoch 失效、失败阻断）与
   `held.ts` 的 `closeAllPages`/`dropAllBorrows`/`livePages` 已实现，新增
-  `npm run page-exit` 6 组回归；尚未接 UI，`pagesHere` 仍 false，产物未重建。
+  `npm run page-exit` 6 组回归；C1b 把 browser landing 的 machine 选择、
+  PageField、BrowserPane、PagesKind 接到 `page-exit-wiring.ts`，且用
+  `singleExitPages`（Android app + `VITE_KHOR_ANDROID_PAGES=1`）默认关闭；
+  App 外部入口、SessionContent/MachineWeb 页面 surface 尚未接，`pagesHere`
+  仍 false，尚无 C2 插件，产物未重建。
   见 `ANDROID-NATIVE-PAGES-PLAN.md` 的“实施进展”。
 
 ## 阶段 A：真机验收与 P0 修复（立即，约 1–2 天）

@@ -24,6 +24,32 @@
     10/10；`tsc --noEmit` 通过；`check-mobile.mjs --static-only` 通过。
   - 未做：把 broker 接入 `BrowserPane`/`PageField`/`BrowseLanding`/`App`/
     `SessionContent`；未新增 React hook/feature flag；产物未重建。
+- **C1b（已完成 landing-only 接线，flag 默认关闭；未真机/模拟器运行）**：
+  - `here.ts` 新增 `singleExitPages`：仅 Android app 且
+    `VITE_KHOR_ANDROID_PAGES=1` 才为 true；`pagesHere` 仍 false。
+  - 新增 `lib/page-exit-wiring.ts`：单例 `pageExit`（deps = held 的
+    `closeAllPages`/`dropAllBorrows` + 顺序 `retargetPageTabs`）、
+    `usePageExit()`（useSyncExternalStore）、`switchPageExitFor(device)`。
+    `page-exit.ts` 增加纯函数 `planPageTabRetarget`（page kind 全部 + content
+    kind 仅 `view=page`，已在目标的跳过）及测试。
+  - `BrowseLanding.tsx`：共享 exit 初始化/纠正（从当前 tab/上次机器/本机
+    选一个，或把 CLI 写入的旧设备 tab 拉回已定出口）；`machine` 在单出口
+    模式来自 broker；新增 `chooseExit`，两条 PageField 的 `onGo`/`onMachine`、
+    `pickMachine` 都先 `switchPageExitFor` 再 `tabs.goTo`；narrow 的
+    “默认上次机器”仅非单出口时执行。
+  - `PagesKind.tsx`：单出口模式下 `useBorrowsHeld` 不再 `releaseBorrows`
+    （broker 独占 borrow 账本）；`BrowserPane.tsx`：单出口模式进入 effect
+    前和 `openNativePage` resolve 后都用 `pageExit.allows(epoch,exit)` 校验，
+    过期则 `closeNativePage(tab)` 不保留；effect 依赖 epoch，切换会自动
+    重开当前页。
+  - 验证：`check-page-exit`、`check-page-retention` 10/10、`tsc --noEmit`、
+    `check-mobile --static-only` 通过；主仓库路径含 `#` 不能直接跑 Vite，
+    在 worktree `F:\khor-release` 用 `TAURI_ENV_PLATFORM=android
+    VITE_KHOR_ANDROID_PAGES=1 vite build` 成功（47.44s）。
+  - **尚未接**：`App.tsx` 的 `openUrlMain`/`OPEN_URL_EVENT`/`openContent("page")`
+    等外部入口、`SessionContent`/`MachineWeb` 的页面 surface（单出口模式下
+    它们的 BrowserPane guard 会因 exit 不匹配而拒绝，不会误走旧 proxy）；
+    未做 React 运行时/设备测试；无 C2 插件；产物未重建。
 
 ## 关键约束（先记住）
 
