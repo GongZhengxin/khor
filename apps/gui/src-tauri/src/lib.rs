@@ -3227,7 +3227,15 @@ async fn page_steps(
         .map_err(|e| e.to_string())?;
         rx.await.map_err(|e| e.to_string())
     }
-    #[cfg(not(any(desktop, target_os = "ios")))]
+    #[cfg(target_os = "android")]
+    {
+        let steps = tauri_plugin_khor_pages::steps(&app, &tab).await?;
+        Ok(steps.map(|steps| page_history::PageSteps {
+            back: steps.back,
+            forward: steps.forward,
+        }))
+    }
+    #[cfg(not(any(desktop, target_os = "ios", target_os = "android")))]
     {
         let _ = (app, tab);
         Ok(None)
@@ -4140,7 +4148,9 @@ async fn page_step(app: tauri::AppHandle, tab: String, way: String) -> Result<()
     #[cfg(target_os = "ios")]
     app.run_on_main_thread(move || phone_page::step(&tab, &way))
         .map_err(|error| error.to_string())?;
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    tauri_plugin_khor_pages::step(&app, &tab, &way)?;
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let _ = (app, tab, way);
     Ok(())
 }

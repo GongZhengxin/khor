@@ -57,12 +57,21 @@ class MovePageArgs {
     var h: Double = 0.0
 }
 
+@InvokeArg
+class PageStepArgs {
+    lateinit var tab: String
+    lateinit var way: String
+}
+
 private class PageRecord(
     val view: WebView,
     var proxy: String?,
     var url: String,
 ) {
     var visible: Boolean = false
+    var reportedUrl: String = ""
+    var reportedTitle: String = ""
+    var reportedSteps: String = ""
 }
 
 /**
@@ -85,6 +94,9 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
     private var proxyBusy = false
     private var pendingProxy: String? = null
     private val pendingOpens = ArrayList<Pair<Invoke, () -> Unit>>()
+
+    /** Main-thread WebView callbacks cross JNI here; Rust emits to "main". */
+    private external fun nativePageEvent(tab: String, kind: String, text: String)
 
     private val mainExecutor get() = ContextCompat.getMainExecutor(activity)
     private val density get() = activity.resources.displayMetrics.density
@@ -132,7 +144,20 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
         record.view.requestLayout()
     }
 
-    private fun createView(agent: String?, shim: String?): WebView {
+    private fun reportUrl(tab: String, record: PageRecord, url: String) {
+        if (url.isEmpty() || url == "about:blank" || url == record.reportedUrl) return
+        record.reportedUrl = url
+        nativePageEvent(tab, "went", url)
+    }
+
+    private fun reportSteps(tab: String, record: PageRecord) {
+        val text = (if (record.view.canGoBack()) "1" else "0") + (if (record.view.canGoForward()) "1" else "0")
+        if (text == record.reportedSteps) return
+        record.reportedSteps = text
+        nativePageEvent(tab, "steps", text)
+    }
+
+    private fun createView(tab: String, agent: String?, shim: String?): WebView {
         val view = WebView(activity)
         val settings = view.settings
         settings.javaScriptEnabled = true
@@ -160,6 +185,27 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                 }
                 return null
+            }
+
+            override fun onReceivedTitle(view: WebView, title: String?) {
+                val record = records[tab]
+                if (record?.view !== view || title.isNullOrBlank() || title == record.reportedTitle) return
+                record.reportedTitle = title
+                nativePageEvent(tab, "title", title)
+            }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                val record = records[tab]
+                if (record?.view !== view) return
+                reportUrl(tab, record, url)
+                reportSteps(tab, record)
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                val record = records[tab]
+                if (record?.view !== view) return
+                if (!url.isNullOrBlank()) reportUrl(tab, record, url)
+                reportSteps(tab, record)
             }
         }
         // The shim is only ever supplied by Rust for a borrowed page, after
@@ -227,12 +273,14 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
                 place(existing, args.x, args.y, args.w, args.h)
                 if (existing.url != url) {
                     existing.url = url
+                    existing.reportedUrl = ""
+                    existing.reportedTitle = ""
                     existing.view.loadUrl(url)
                 }
                 invoke.resolve(JSObject())
                 return
             }
-            val view = createView(args.agent, args.shim)
+            val view = createView(args.tab, args.agent, args.shim)
             val record = PageRecord(view, proxy, url)
             records[args.tab] = record
             view.visibility = View.INVISIBLE
@@ -374,6 +422,56 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
                 }
             } catch (e: Exception) {
                 invoke.reject(e.message ?: "page close failed")
+            }
+        }
+    }
+
+    @Command
+    fun pageSteps(invoke: Invoke) {
+        val args = invoke.parseArgs(PageTabArgs::class.java)
+        activity.runOnUiThread {
+            try {
+                val out = JSObject()
+                val record = records[args.tab]
+                out.put("present", record != null)
+                if (record != null) {
+                    out.put("back", record.view.canGoBack())
+                    out.put("forward", record.view.canGoForward())
+                } else {
+                    out.put("back", false)
+                    out.put("forward", false)
+                }
+                invoke.resolve(out)
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: "page steps failed")
+            }
+        }
+    }
+
+    @Command
+    fun pageStep(invoke: Invoke) {
+        val args = invoke.parseArgs(PageStepArgs::class.java)
+        activity.runOnUiThread {
+            try {
+                val record = records[args.tab]
+                if (record == null) {
+                    invoke.reject("no page for tab")
+                    return@runOnUiThread
+                }
+                val view = record.view
+                when (args.way) {
+                    "back" -> if (view.canGoBack()) view.goBack()
+                    "forward" -> if (view.canGoForward()) view.goForward()
+                    "reload", "retry", "pass" -> view.reload()
+                    "stop" -> view.stopLoading()
+                    else -> {
+                        invoke.reject("no such native navigation control: ${args.way}")
+                        return@runOnUiThread
+                    }
+                }
+                invoke.resolve(JSObject())
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: "page step failed")
             }
         }
     }
