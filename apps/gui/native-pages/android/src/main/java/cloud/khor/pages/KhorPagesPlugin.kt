@@ -21,6 +21,7 @@ import android.webkit.WebViewDatabase
 import android.webkit.WebStorage
 import android.webkit.ValueCallback
 import android.widget.FrameLayout
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
@@ -117,6 +118,7 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
     private var storageBusy = false
     private val waitingForStorage = ArrayList<() -> Unit>()
     private var clearCacheOnNextOpen = false
+    private var destroyed = false
 
     /** Main-thread WebView callbacks cross JNI here; Rust emits to "main". */
     private external fun nativePageEvent(tab: String, kind: String, text: String)
@@ -126,6 +128,56 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
 
     init {
         active = this
+    }
+
+    /**
+     * If the Activity is actually destroyed (configuration change not in
+     * configChanges, task finish), release every native page and the
+     * process-wide proxy override. Normal backgrounding does not destroy it;
+     * process death is handled by the OS reclaiming the process, and the
+     * next launch purges old web storage before its first page.
+     */
+    override fun onDestroy(activity: AppCompatActivity) {
+        destroyed = true
+        if (active === this) active = null
+        for ((invoke, _) in pendingOpens) {
+            try { invoke.reject("activity destroyed") } catch (_: Exception) {}
+        }
+        pendingOpens.clear()
+        waitingForStorage.clear()
+        storageBusy = false
+        val doomed = ArrayList(records.values)
+        records.clear()
+        for (record in doomed) {
+            try {
+                record.visible = false
+                (record.view.parent as? ViewGroup)?.removeView(record.view)
+                record.view.stopLoading()
+                record.view.loadUrl("about:blank")
+                record.view.destroy()
+            } catch (e: Exception) {
+                Log.w(TAG, "page destroy issue", e)
+            }
+        }
+        mainWeb = null
+        host = null
+        val hadProxy = activeProxy != null || proxyBusy || pendingProxy != null
+        proxyBusy = true
+        pendingProxy = null
+        activeProxy = null
+        if (hadProxy) {
+            try {
+                ProxyController.getInstance().clearProxyOverride(mainExecutor, Runnable {
+                    proxyBusy = false
+                })
+            } catch (e: Exception) {
+                proxyBusy = false
+                Log.w(TAG, "proxy cleanup on destroy issue", e)
+            }
+        } else {
+            proxyBusy = false
+        }
+        super.onDestroy(activity)
     }
 
     private fun backFromVisiblePage(): Boolean {
@@ -187,6 +239,7 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
      * write the saved Khor prefs back immediately and again after short beats,
      * and only then let the first page of the new exit open. */
     private fun restoreMainPrefs(main: WebView, snapshot: String, attempt: Int, after: () -> Unit) {
+        if (destroyed) return
         val restore = "(function(){try{const o=$snapshot;localStorage.clear();let n=0;for(const k of Object.keys(o)){if(typeof o[k]==='string'){localStorage.setItem(k,o[k]);n++;}}return n+'/'+localStorage.length;}catch(e){return 'ERR:'+e;}})()"
         main.evaluateJavascript(restore) { raw ->
             Log.i(TAG, "storage restore attempt=$attempt snapshotLen=${snapshot.length} result=$raw")
@@ -199,6 +252,7 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     private fun finishStoragePurge(after: () -> Unit) {
+        if (destroyed) return
         clearCacheOnNextOpen = true
         activity.runOnUiThread { after() }
     }
@@ -349,6 +403,15 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
         pendingProxy = proxy
         val controller = ProxyController.getInstance()
         val callback = Runnable {
+            if (destroyed) {
+                proxyBusy = false
+                activeProxy = null
+                pendingProxy = null
+                try {
+                    if (proxy != null) ProxyController.getInstance().clearProxyOverride(mainExecutor, Runnable {})
+                } catch (_: Exception) {}
+                return@Runnable
+            }
             proxyBusy = false
             activeProxy = proxy
             val ready = ArrayList(pendingOpens)
