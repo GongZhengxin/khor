@@ -8,6 +8,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import cloud.khor.pages.KhorPagesPlugin
 import java.util.Locale
 
 class MainActivity : TauriActivity() {
@@ -24,6 +25,10 @@ class MainActivity : TauriActivity() {
 
   private val systemBack = object : OnBackPressedCallback(true) {
     override fun handleOnBackPressed() {
+      // A visible embedded page owns system back first: when it has its own
+      // history, go back there instead of closing the page or backgrounding
+      // Khor. At its first entry fall through to the app's DOM navigation.
+      if (KhorPagesPlugin.handleSystemBack()) return
       val view = content
       if (view == null) {
         moveTaskToBack(true)

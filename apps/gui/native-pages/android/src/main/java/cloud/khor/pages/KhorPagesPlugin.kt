@@ -90,6 +90,16 @@ private class PageRecord(
  */
 @TauriPlugin
 class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
+    companion object {
+        @Volatile
+        private var active: KhorPagesPlugin? = null
+
+        /** MainActivity asks this before its DOM back handler. Returns true
+         * only when a visible native page consumed the back as history. */
+        @JvmStatic
+        fun handleSystemBack(): Boolean = active?.backFromVisiblePage() ?: false
+    }
+
     private var host: ViewGroup? = null
     private var mainWeb: WebView? = null
     private val records = HashMap<String, PageRecord>()
@@ -103,6 +113,17 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
 
     private val mainExecutor get() = ContextCompat.getMainExecutor(activity)
     private val density get() = activity.resources.displayMetrics.density
+
+    init {
+        active = this
+    }
+
+    private fun backFromVisiblePage(): Boolean {
+        val record = records.values.firstOrNull { it.visible && it.view.visibility == View.VISIBLE } ?: return false
+        if (!record.view.canGoBack()) return false
+        record.view.goBack()
+        return true
+    }
 
     override fun load(webView: WebView) {
         super.load(webView)
