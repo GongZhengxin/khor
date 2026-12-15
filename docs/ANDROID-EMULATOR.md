@@ -266,6 +266,25 @@ Chrome 等目标；命令返回 `true`。按返回后 app 回到前台并记录
 `file_handoff_share` 也出现在界面 `data-file-share` 按钮上。最终产物已统一
 重建自 `c5d672721`，并在最终 x64 release 上确认 share 能力为 true。
 
+## SAF 目录复制进度/取消（2026-12-15）
+
+用 CDP 调用 `term_pick_folders` 打开系统 SAF 选择器，经 uiautomator 选择
+`Download` 下的测试文件夹：
+
+- `saf-progress`（2×80 MB）：通知栏出现 “Copying selected folder /
+  2 items · 0 MB / Cancel”；约 1.25 s 复制完成，logcat 记录
+  `done entries=3 bytes=167772160`，通知被移除。
+- `saf-many`（2000 个 1 KB 文件）：复制启动后展开通知栏点击 Cancel；
+  logcat `start saf-many` → `cancel requested`（约 1.1 s）→
+  `stopped: Folder copy cancelled`（约 3.5 s，等待 provider 枚举返回），
+  通知消失，`term_pick_folders` 的 JS Promise resolve 为 `[]`。取消后
+  cache 批次被删除。
+
+截图与日志：`emulator/25-api37-saf-copy-notification.png`、
+`emulator/saf-copy-progress-cancel.log`。验证包为 `f404fee0d` 构建的
+debug x64（`E00E1FEB...`）。通知权限被拒时不会显示进度通知，也没有
+取消入口；低磁盘失败路径尚未实测。
+
 ## 调试备注
 
 - 反复卸载重装会为每次安装生成新的节点身份；测试宿主机上会留下同名

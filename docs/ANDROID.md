@@ -242,9 +242,13 @@ keystore 或密码。
 - **SAF 目录**：先由 Kotlin 复制整棵树到 cache，再由 Rust
   `term_drop_stage_native` 复制到 app 暂存；Kotlin 复制已按 Rust 同一预算
   （200 MB、20,000 条目、深度 64）边读边计数，超限立即失败并清掉 cache
-  批次。仍没有复制进度/取消 UI、低磁盘提示；大目录在触及上限前已经复制
-  的部分不可恢复。选中后 `tree::rename_new` 的 Android 分支保证最终落盘
-  不覆盖已有名字。
+  批次。复制期间在通知栏显示 “Copying selected folder / N items · M MB”
+  （带 Cancel action，需要通知权限）；取消是协作式的（在 provider
+  枚举/读取返回后生效），取消后 JS 得到空选择 `[]`、通知清除、cache
+  批次删除；每个文件写入前检查 cache 分区的 `usableSpace`（预留 8 MB），
+  不足则失败并清理。仍没有 in-app 进度 UI；通知权限被拒时没有取消入口；
+  低磁盘失败路径未实测；大目录在触及上限前已经复制的部分不可恢复。选中后
+  `tree::rename_new` 的 Android 分支保证最终落盘不覆盖已有名字。
 - **保存/分享**：`file_handoff_save` 用 `ACTION_CREATE_DOCUMENT` 让用户选
   保存位置；「用其他应用打开」仍是 FileProvider + `ACTION_VIEW`。
   没有 Android 的系统分享面板路径，也没有 MIME 未知扩展名的应用推荐；
@@ -330,6 +334,16 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
   `scan_ui_end` 已释放 guard。证据：
   `artifacts/android/emulator/23-api37-camera-permission.png` 与
   `camera-guard-permission.log`（验证包为上面的 x86_64 调试 APK）。
+- **SAF 复制进度/取消**：API 37 上用 SAF 选 `Download/saf-progress`
+  （2×80 MB 文件）时通知栏出现 “Copying selected folder / 2 items · 0 MB”
+  与 Cancel action（截图 `emulator/25-api37-saf-copy-notification.png`），
+  复制在 1.25 s 内完成并记录 `done entries=3 bytes=167772160`。另用含
+  2000 个小文件的 `Download/saf-many` 启动复制后点击通知 Cancel：日志
+  `cancel requested` → `stopped: Folder copy cancelled`，通知被清除，
+  `term_pick_folders` resolve 为 `[]`（不是错误），缓存批次被清理。
+  证据：`emulator/saf-copy-progress-cancel.log`（验证包为
+  `f404fee0d` 构建的 debug x64，303,165,996 bytes，SHA-256
+  `E00E1FEBFC0523B29B9D01C508099A790D2F9D08EE3A006BAB6FBB1799EC8C22`）。
 - `x86_64` release 冒烟 APK（AGP 9.3 `optimization.enable=true`，R8 代码/
   资源优化；用 Android Debug keystore 签名，**不是生产 release 密钥**）：
   203,036,529 bytes；SHA-256

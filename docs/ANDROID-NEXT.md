@@ -53,8 +53,11 @@
 ## P1：手机可靠性补完
 
 1. **SAF 大目录预算**：Kotlin 复制树期间已按实际字节、条目数、深度限制并
-   上报失败，与 Rust 的 200 MB / 20,000 条目 / 深度 64 对齐；仍需加复制
-   进度/取消/低磁盘处理。
+   上报失败，与 Rust 的 200 MB / 20,000 条目 / 深度 64 对齐；已有通知栏
+   复制进度（条目数/MB）与 Cancel action，取消后 resolve 空选择 `[]` 并清
+   cache；每个文件写入前检查 `usableSpace`（预留 8 MB）。API 37 上用
+   2×80 MB 与 2000 个小文件实测了进度通知和通知栏取消。仍待：in-app
+   进度 UI、通知权限被拒时的取消入口、低磁盘失败路径实测。
 2. **系统分享**：已给原件增加独立的「分享」动作（`file_handoff_share`，
    Kotlin `Intent.ACTION_SEND` + FileProvider 只读 URI + `ClipData`），
    与「打开」「另存」保持三个独立语义；API 37 上已弹出系统 Sharesheet
