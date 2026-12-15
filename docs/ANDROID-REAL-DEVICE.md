@@ -293,4 +293,27 @@
 ### 清理
 
 - 手机 `/sdcard/bg5.png`、`/sdcard/reconn.png` 已删除；开发者选项
-  「监控 ADB 安装应用」保持开启；手机停留在最终 release arm64、Khor 前台。
+  「监控 ADB 安装应用」保持开启；手机当时停留在最终 release arm64、Khor 前台。
+
+## 附加：C2 native-pages 骨架 debug 真机 smoke（21:20，仅 direct exit）
+
+- 构建来源 `005632344`（C1c + C2 插件骨架；`pagesHere=false`）；debug
+  arm64 APK 265,984,513 bytes，SHA-256 `F0801B9A…FCB6`，v2 签名 +
+  16KB zipalign 通过；见 `artifacts/android/c2-smoke/`。**不是最终产物**。
+- 临时关闭开发者选项「监控 ADB 安装应用」后 `adb install -r` 成功；
+  测试结束恢复开启（UI checked=true、`settings secure
+  adb_install_need_confirm=1`）。数据/配对保留；此 debug 包替换了手机
+  上之前的 release arm64。
+- force-stop 后冷启动 `TotalTime: 560ms`、pid `18521`，无 FATAL。
+- 通过 CDP 直接调用 native 命令（未启用 `singleExitPages`，仅 direct
+  `machine=""`）：`open_page` 打开 `https://example.com/` 返回
+  `{"session":"","addr":""}`；`show_page` 后**独立 Android WebView 覆盖层**
+  真实显示示例网页（`28-c2-debug-native-page-open.png`）；`move_page`
+  到 `{x:60,y:260,w:300,h:400}` 后位置/大小变化（29）；`hide_page` 后恢复
+  主界面（30）；再次 show、`close_page` 后覆盖层消失（31），进程仍为
+  18521、logcat 无 FATAL/KhorPages 错误。手机临时截图与 `/sdcard/ui.xml`
+  已删除；手机留在该 C2 debug arm64、MainActivity 前台亮屏。
+- **边界**：只验证 debug + direct 页面；borrow/proxy/loopback 路径未运行；
+  尚无导航事件/标题/历史/返回键/IME/错误/权限/下载/弹窗/Activity 重建测试；
+  最终 release artifacts 未重建（仍为 `4f8902407`）。
+- 证据：`real-device/c2-plugin-smoke.log`、28–31 截图、`c2-smoke/README.md`。

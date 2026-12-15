@@ -68,6 +68,45 @@
     `vite build` 成功（42.47s）。**未做**组件/浏览器运行时测试、设备测试；
     MachineWeb 若由非 UI 状态强制打开仍会被 guard 拒绝；无 C2 插件，
     `pagesHere` 仍 false，产物未重建。
+- **C2a（已落地最小 Android 原生页面骨架并真机 smoke，debug only；
+  pagesHere 仍 false）**：
+  - 新 crate `apps/gui/native-pages`（`tauri-plugin-khor-pages`，Kotlin
+    `cloud.khor.pages.KhorPagesPlugin`）：Rust 注册 Android 插件；命令
+    `openPage/movePage/hidePage/showPage/closePage`；`build.rs` 自动接入
+    Gradle，插件模块加 `androidx.webkit:webkit:1.14.0`；根 Cargo.toml/
+    Cargo.lock、src-tauri/Cargo.toml 与 lib.rs 注册已接。
+  - Kotlin：覆盖层加入主 WebView 的父 ViewGroup；每个 tab 一个独立
+    `WebView`，无 Tauri JS bridge；JS/DOM storage 开，file/content 访问关；
+    只允许 http/https 顶层导航（拒绝 khor 内部 host）；拦截 file/content/
+    android.resource 子资源； borrowed 页尝试 document-start 注入 shim。
+    `ProxyController` 串行安装/清理（`http://<borrow.addr>`）；不同 exit
+    的页面请求被拒绝；最后一个 borrowed 页 close 后清 proxy 再 resolve。
+    `openPage` 同 tab+同 proxy 复用（只 URL 变化才 load），位置按 CSS px ×
+    density；hide/show/close 更新可见性/焦点/销毁；当前尚无标题/历史/
+    navigation 事件与返回键接线。
+  - Rust：`src-tauri/src/android_pages.rs` 保存每 tab 的 `LoopbackLease`，
+    close 时释放；lib.rs 的移动端 `open_page` 加 Android 分支：
+    borrow→校验 URL/origin→`hold_loopback`→as_a_browser/UA→PAGE_SHIM→
+    plugin open；失败时释放 lease 并 drop borrow；`move/hide/show/close_page`
+    调插件；`page_step/page_steps/page_deck/page_ground/page_sheet` 的
+    Android 事件/历史仍未实现（no-op/None）。
+  - 验证：`cargo check --target aarch64-linux-android -p khor-gui` 通过；
+    `cargo-tauri android build --debug --apk --target aarch64` 的 Rust 编译
+    成功（4m26s，末尾仅 Windows symlink 步骤失败，已知环境限制）；手工
+    复制/剥离 `.so` 后 `gradle assembleUniversalDebug ... -x rustBuild...`
+    **BUILD SUCCESSFUL（32s）**，含新插件 Kotlin 编译。
+  - 真机 smoke（debug arm64 `c2-smoke/khor-android-c2-debug-arm64.apk`，
+    265,984,513 bytes，SHA-256 `F0801B9A…FCB6`，v2 signed + 16KB aligned）：
+    临时关 ADB 安装监控后 `adb install -r` 成功并恢复开关；数据/配对保留；
+    force-stop 后冷启动 **560ms**、pid 18521，无 FATAL。经 CDP 直接调 native
+    命令：`open_page`（direct，`https://example.com/`）返回 `{"session":"",
+    "addr":""}`，`show_page` 后真实覆盖层显示网页（28）；`move_page` 后位置/
+    大小更新（29）；`hide_page` 后主界面恢复（30）；再次 show、`close_page`
+    后覆盖层消失、进程仍 18521、无 FATAL（31 + `c2-plugin-smoke.log`）。
+  - 该 smoke 的边界：**仅 debug、仅 direct exit**；borrow/proxy/loopback
+    路径未运行验证；未测导航事件/标题/历史/返回键/IME/错误/权限/下载/
+    弹窗/生命周期；未启用 `singleExitPages`（pagesHere 仍 false）；最终
+    release artifacts 未重建。手机现停在该 C2 debug arm64 上。
 
 ## 关键约束（先记住）
 

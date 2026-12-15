@@ -38,6 +38,12 @@
   SessionContent 已有 page tab 的 BrowserPane 接到共享 exit，并隐藏
   MachineCard 的借网 verb；仅剩无实机/运行时测试和 C2 插件，`pagesHere`
   仍 false，产物未重建。
+- **阶段 C2a（第 18 轮，已落地骨架 + debug 真机 smoke）**：新增
+  `apps/gui/native-pages` 插件（Kotlin `KhorPagesPlugin` + Rust wrapper），
+  Android `open_page/move/hide/show/close_page` 已接；独立 WebView 覆盖层
+  真机打开 example.com、移动、隐藏、显示、关闭均通过，冷启动 560ms 无
+  FATAL。仅 debug arm64、direct exit 测试；borrow/proxy 路径、导航/历史/
+  back/IME/事件尚未验证或未实现，`pagesHere` 仍 false，最终产物未重建。
   见 `ANDROID-NATIVE-PAGES-PLAN.md` 的“实施进展”。
 
 ## 阶段 A：真机验收与 P0 修复（立即，约 1–2 天）
