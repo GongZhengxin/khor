@@ -614,3 +614,60 @@
   同出口多标签同时存活时共享存储（预期）；Activity 重建/进程死亡、弹窗/
   下载/上传/权限、WS/WebRTC/QUIC、生产 keystore/Play/CI 仍未完成；最终
   release artifacts 未重建。
+
+### 追加：C3b Activity 销毁清理与重建后插件重绑（22:27–22:39，实验 debug）
+
+- **发现**：Android 系统字体缩放（不在 MainActivity `configChanges` 内）
+  触发 Activity 重建后，Tauri `PluginHandle.loaded` 保持 true，
+  `plugin.load(WebView)` 不再被调用；旧插件持有已销毁 Activity 的
+  `mainWeb/host`，重建后点 tab 打开页面卡在“正在通过 host-lab 的网络打开…”，
+  `destroyed` guard 还会让 installProxy 回调提前返回、invoke 不 resolve。
+- **修复提交**：
+  - `4b591a55b`：`onDestroy(activity)` 设 destroyed、reject pendingOpens、
+    清 waiting/records、remove/stop/destroy 所有原生 WebView、置空
+    mainWeb/host、异步 clearProxyOverride。
+  - `25d053a77`：native-pages Gradle 加
+    `androidx.appcompat:appcompat:1.7.1`（可 override 生命周期）。
+  - `d02aad2c6`：lifecycle 日志（plugin loaded / activity destroy /
+    plugin rebound）。
+  - `680c3c975`：MainActivity.onWebViewCreate 调 `attachWebView`。
+  - 最终 `aa2f11f72`：activity 改为 var；`onResume(activity)` 检测到新
+    Activity 时查找其 decorView 中第一个 WebView 并重绑（清 destroyed、
+    更新 activity/mainWeb/host）。
+- 实验 debug：Rust/frontend 沿用 `09fd8e38b`；Gradle-only 重建 4s；APK
+  495,098,655 bytes / SHA-256
+  `380DE10754D4B786D9393916C5ABD091EB7B04E4FB913537D27AC3C56CA6C3CD`，
+  v2 签名+zipalign 通过（未归档/非最终）；22:37:10 重装成功并恢复 ADB
+  安装监控 ON；数据保留；冷启动 531ms、pid `22581`、无 FATAL；
+  font_scale 已恢复 1.0。
+- **真机重建流程**：
+  - 重建前 host-lab 打开 example.com（外部目标 Example Domain）。
+  - `settings put system font_scale 1.15`：ActivityTaskManager
+    `Config is relaunching invisible activity ... MainActivity ... changes=0x40000000`；
+    logcat `W onResume with a new Activity but no WebView found` →
+    `I plugin rebound after Activity recreate; wasDestroyed=true`；
+    旧 example.com 外部目标消失；新可见主 WebView 显示 tab 列表。
+  - `settings put system font_scale 1.0`：logcat
+    `activity destroy: pages=0 hadProxy=false` → `onResume ... no WebView`
+    → `plugin rebound ... wasDestroyed=true`；CDP 出现新主目标（共有 3 个
+    hidden/visible 主 WebView；旧两个为隐藏框架目标）。
+  - 重建后在活动 WebView 新建 tab 选 **direct EBG-AN00**，真实输入
+    `http://127.0.0.1:8765/afterrecreate`：tabs device EBG-AN00、title 空；
+    DOM `127.0.0.1:8765 | 无法连接到服务器 | 重试`；PC marker server
+    此时没有收到请求 → 旧 host-lab proxy override 没有泄漏到新 Activity。
+  - 失败页点 deck title → 真实点机器头像 (97,2264) → 选 host-lab：7 秒后
+    tabs url `/afterrecreate`、title `KHOR_AFTER_RECREATE`、device host-lab、
+    DOM failed=null；外部目标 title `KHOR_AFTER_RECREATE`；截图 50 为
+    原生页真实显示 `KHOR AFTER RECREATE`；server 日志才出现
+    `REQ /afterrecreate from 127.0.0.1`（host 侧 proxy 到 host loopback）。
+  - 清理：两个测试 tab 经 UI 删除（浏览器空）；marker server 停止；
+    手机临时截图/`ui.xml` 删除；CDP forward 移除；ADB 安装监控 ON；
+    font_scale=1.0；手机留在实验 debug `380DE107…C3CD`、pid 22581、
+    前台亮屏。证据 `real-device/c3-activity-lifecycle.log`、50 截图。
+- **边界**：仅实验 debug；只实测 fontScale 触发的重建；Tauri 在每次重建
+  后保留旧隐藏主 WebView 目标（2→3，框架级泄漏，本插件未修）；rebind 选择
+  新 Activity decorView 的第一个 WebView（当前正确）；进程死亡/后台被杀
+  恢复、其他未声明配置变化、Don't keep activities 未验证；onDestroy 的
+  异步 clearProxyOverride 时序边界、C3a 存储隔离取舍、弹窗/下载/上传/权限、
+  WS/WebRTC/QUIC、生产 keystore/Play/CI 仍未完成；最终 release artifacts
+  未重建。

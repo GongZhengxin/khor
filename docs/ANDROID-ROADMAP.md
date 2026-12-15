@@ -120,6 +120,21 @@
   仍仅实验 debug；主 prefs 恢复非事务、有 850ms 窗口；同一出口关最后一页
   再开也清（保守登出）；IndexedDB/SW/cache 未独立验证；Activity 重建/
   进程死亡清理、弹窗/下载/上传/权限、WS/WebRTC/QUIC 仍未做；最终产物未重建。
+- **阶段 C3b（第 27 轮，Activity 销毁清理与重建重绑通过）**：font_scale
+  触发真实 Activity 重建时发现 Tauri 不会再次 load 已 loaded 的插件，
+  旧实例持有已销毁 Activity 的 WebView，重建后打开页面卡住。`4b591a55b`
+  + `25d053a77` + `d02aad2c6` + `680c3c975` + 最终 `aa2f11f72`：
+  onDestroy 清原生页并 clearProxyOverride；onResume/attach 在新 Activity
+  decorView 查找 WebView 重绑（activity 改 var、清 destroyed）。实验 debug
+  `380DE107…C3CD`（pid 22581、冷启动531ms）真机：重建日志
+  `onResume with new Activity but no WebView` → `plugin rebound...
+  wasDestroyed=true`；旧外部页目标消失；重建后 direct EBG 打
+  `http://127.0.0.1:8765/afterrecreate` 失败（旧 proxy 未泄漏，PC server
+  未收到请求），切 host-lab 后成功显示 `KHOR_AFTER_RECREATE`（截图 50），
+  server 才收到请求。边界：仅 fontScale
+  重建；Tauri 留下旧隐藏主 WebView 目标（2→3，框架级泄漏）；进程死亡/
+  其他配置变化/DontKeepActivities、C3a 存储取舍、弹窗/下载/上传/权限、
+  WS/WebRTC/QUIC、生产签名/CI 仍缺；最终产物未重建。
   见 `ANDROID-NATIVE-PAGES-PLAN.md` 的“实施进展”。
 
 ## 阶段 A：真机验收与 P0 修复（立即，约 1–2 天）
