@@ -4,7 +4,6 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
-import android.os.Build
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -18,6 +17,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.WebViewDatabase
 import android.webkit.WebStorage
+import android.webkit.ValueCallback
 import android.widget.FrameLayout
 import androidx.core.content.ContextCompat
 import androidx.webkit.ProxyConfig
@@ -112,11 +112,9 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
     private var proxyBusy = false
     private var pendingProxy: String? = null
     private val pendingOpens = ArrayList<Pair<Invoke, () -> Unit>>()
-    private val visitedOrigins = HashSet<String>()
     private var storageBusy = false
     private val waitingForStorage = ArrayList<() -> Unit>()
     private var clearCacheOnNextOpen = false
-    private val originsPrefs get() = activity.getSharedPreferences("khor.page.origins", 0)
 
     /** Main-thread WebView callbacks cross JNI here; Rust emits to "main". */
     private external fun nativePageEvent(tab: String, kind: String, text: String)
@@ -143,33 +141,26 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
 
     private fun px(css: Double): Int = max(0, (css * density).roundToInt())
 
-    /** Remember every external http(s) origin this process visited, and keep
-     * the list across restarts so a new exit cannot inherit old WebStorage. */
-    private fun rememberOrigin(url: String?) {
-        if (url.isNullOrBlank()) return
-        val uri = Uri.parse(url)
-        val scheme = uri.scheme?.lowercase()
-        if (scheme != "http" && scheme != "https") return
-        val host = uri.host?.lowercase() ?: return
-        if (host == "tauri.localhost" || host == "ipc.localhost") return
-        val origin = "$scheme://$host" + if (uri.port > 0) ":${uri.port}" else ""
-        if (visitedOrigins.add(origin)) {
-            val stored = originsPrefs.getStringSet("origins", emptySet())?.toMutableSet() ?: mutableSetOf()
-            if (stored.add(origin)) originsPrefs.edit().putStringSet("origins", stored).apply()
-        }
-    }
-
     /**
      * Android WebView keeps one CookieManager/WebStorage/cache for the whole
      * process, so single-exit isolation means clearing the previous exit's
      * web data before the first page of the next exit loads. Cookies, form
-     * data and HTTP auth are global; WebStorage is deleted only for remembered
-     * external origins (API 29+), leaving Khor's own tauri.localhost prefs
-     * alone. API < 29 falls back to WebStorage.deleteAllData (documented).
+     * data, HTTP auth and WebStorage (localStorage/IndexedDB) are global.
+     * WebStorage.deleteAllData also wipes Khor's own tauri.localhost UI prefs,
+     * so snapshot those first and restore them immediately after the wipe.
+     * (Targeted WebStorage.deleteOrigin was tested on the Huawei WebView 114
+     * and did not clear example.com localStorage, hence the full wipe.)
      */
     private fun purgeExitStorage(after: () -> Unit) {
-        val cookies = CookieManager.getInstance()
-        try {
+        val main = mainWeb
+        if (main == null) {
+            finishStoragePurge(after)
+            return
+        }
+        val snapshotScript = "(function(){try{const o={};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);o[k]=localStorage.getItem(k);}return o;}catch(e){return {};}})()"
+        main.evaluateJavascript(snapshotScript) { raw ->
+            val snapshot = if (raw.isNullOrBlank() || raw == "null") "{}" else raw
+            val cookies = CookieManager.getInstance()
             cookies.removeAllCookies { removed ->
                 if (removed != true) Log.w(TAG, "cookie purge returned $removed")
                 try {
@@ -181,30 +172,19 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
                     Log.w(TAG, "cookie/db cleanup issue", e)
                 }
                 try {
-                    val known = HashSet<String>()
-                    known.addAll(visitedOrigins)
-                    known.addAll(originsPrefs.getStringSet("origins", emptySet()).orEmpty())
-                    val storage = WebStorage.getInstance()
-                    if (Build.VERSION.SDK_INT >= 29) {
-                        for (origin in known) {
-                            try { storage.deleteOrigin(origin) } catch (e: Exception) { Log.w(TAG, "deleteOrigin $origin failed", e) }
-                        }
-                    } else {
-                        storage.deleteAllData()
-                    }
-                    visitedOrigins.clear()
-                    originsPrefs.edit().remove("origins").apply()
+                    WebStorage.getInstance().deleteAllData()
                 } catch (e: Exception) {
                     Log.w(TAG, "web storage cleanup issue", e)
                 }
-                clearCacheOnNextOpen = true
-                activity.runOnUiThread { after() }
+                val restore = "(function(){try{const o=$snapshot;localStorage.clear();for(const k of Object.keys(o)){if(typeof o[k]==='string')localStorage.setItem(k,o[k]);}}catch(e){}})()"
+                main.evaluateJavascript(restore) { _ -> finishStoragePurge(after) }
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "cookie purge failed", e)
-            clearCacheOnNextOpen = true
-            activity.runOnUiThread { after() }
         }
+    }
+
+    private fun finishStoragePurge(after: () -> Unit) {
+        clearCacheOnNextOpen = true
+        activity.runOnUiThread { after() }
     }
 
     private fun isHostUrl(raw: String): Boolean {
@@ -295,7 +275,6 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
             override fun onPageFinished(view: WebView, url: String) {
                 val record = records[tab]
                 if (record?.view !== view) return
-                rememberOrigin(url)
                 nativePageEvent(tab, "finish", url)
                 reportUrl(tab, record, url)
                 reportSteps(tab, record)
@@ -304,7 +283,6 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
                 val record = records[tab]
                 if (record?.view !== view) return
-                rememberOrigin(url)
                 if (!url.isNullOrBlank()) reportUrl(tab, record, url)
                 reportSteps(tab, record)
             }
@@ -314,7 +292,6 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
                 if (record?.view !== view) return
                 record.failed = false
                 if (record.visible) view.visibility = View.VISIBLE
-                rememberOrigin(url)
                 nativePageEvent(tab, "begin", url ?: "")
             }
 
