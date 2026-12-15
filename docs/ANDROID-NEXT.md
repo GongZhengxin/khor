@@ -116,9 +116,21 @@ Android 现在 `pagesHere=false`：`open_page` 拒绝，链接交给系统浏览
 `clearProxyOverride` 正常返回；探针 WebView 在页面完成后移除。
 证据：`artifacts/android/emulator/proxy-probe.log`、`proxy_probe.py`。
 这验证了「代理是进程级」「主界面 IPC 不经过网络栈」两个关键前提。
-仍待验证：真实 `borrow_web` 隧道上的 HTTP/HTTPS/POST/重定向/WS/WSS、
-切换出口时销毁/重建全部页面与 Cookie/存储隔离、几何/IME/返回键协调、
-下载/上传/弹窗事件、`page_shim` 注入、关闭标签/Activity 重建后的租约释放。
+
+**2026-12-15 第二轮验证（真实 borrow 隧道，一次性探针）**：
+配对 `host-lab` 后调用真实 `borrow_web`（会话
+`borrow/7309c520fa05e55c`，本地代理 `127.0.0.1:38607`），第二个 WebView
+经该代理加载 `http://127.0.0.1.nip.io:18080/`；宿主机 HTTP 服务收到
+`GET /`，页面文本为 `BORROW_VIA_HOST_OK`。此时主 Tauri WebView 的 IPC
+`config` 仍成功，探针结束后 `drop_web_borrow` 释放了租约并清除代理。
+证据：`artifacts/android/emulator/borrow-probe.log`、`borrow-http.log`。
+**关键发现**：同一 borrow 代理下，直接加载 `http://127.0.0.1:18080/`
+得到 `ERR_CONNECTION_REFUSED`——Chromium 对 loopback 目标默认绕过代理；
+而用解析到 `127.0.0.1` 的域名（`127.0.0.1.nip.io`）则正常经 borrow 到达
+宿主机回环服务。Android 原生页面必须有显式 loopback 方案（例如像 iOS 的
+`hold_loopback` 在本机转发，或调整 ProxyConfig 的 bypass 规则），不能假设
+代理会接管 `127.0.0.1`。仍未验证：HTTPS/CONNECT、POST、重定向、WS/WSS、
+Cookie/存储隔离、几何/IME/返回键、切换出口时重建、下载/上传与 shim 注入。
 
 实现建议：独立 `native-pages` Tauri 插件（Kotlin WebView + Rust tab
 生命周期/borrow_web/代理租约），与 `native-files` 分工；几何、返回、

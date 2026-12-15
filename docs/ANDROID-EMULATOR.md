@@ -169,6 +169,28 @@ ANR 后 Khor 正常；这不是 Khor 的 ANR。模拟器 `-gpu auto` 配合修�
 `127.0.0.1` 上，因此验证形态与目标一致，但仍需在真实 `borrow_web`
 隧道上复验 HTTP/HTTPS/POST/重定向/WS/WSS。
 
+## 真实 borrow 代理验证（2026-12-15，第二轮探针）
+
+在 API 37 与 `host-lab` 配对后，探针调用真实 `borrow_web`：
+
+- 返回会话 `borrow/7309c520fa05e55c`，本地代理 `127.0.0.1:38607`；
+  `/proc/net/tcp` 可见 app UID 在 `127.0.0.1:38607` 上的 LISTEN 套接字。
+- 第二个 WebView 经该代理加载 `http://127.0.0.1.nip.io:18080/`，宿主机
+  `python -m http.server 18080`（只绑定宿主机，页面内容
+  `BORROW_VIA_HOST_OK`）收到 `GET /` 并返回 200；WebView 读到
+  `BORROW_VIA_HOST_OK`，证明请求确实经 `host-lab` 出口到宿主机回环服务，
+  而非模拟器本地 loopback。
+- 同一代理下加载 `http://127.0.0.1:18080/` 却得到
+  `ERR_CONNECTION_REFUSED`：Chromium 对 loopback 目标默认绕过代理。
+  这要求 Android 原生页面为 `127.0.0.1` 目标准备显式转发方案。
+- 代理仍生效时，主 Tauri WebView 的 IPC `config` 仍成功；
+  `drop_web_borrow` 与 `clearProxyOverride` 均完成（探针用
+  `pages_probe_clear` 验证清除）。
+
+证据：`emulator/borrow-probe.log`、`emulator/borrow-http.log`、
+`emulator/borrow-site-index.html`。HTTPS/CONNECT、POST、重定向、
+WS/WSS、Cookie 隔离、几何/IME 等尚未验证。
+
 ## 模拟器暴露并修掉的 Android 差异
 
 这些不是编译问题，而是 Android 真机约束，已在模拟器上复现并验证修复：
