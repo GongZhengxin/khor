@@ -1,10 +1,15 @@
 package cloud.khor.files
 
 import android.app.Activity
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.Network
@@ -13,6 +18,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -22,6 +28,8 @@ import android.webkit.MimeTypeMap
 import android.webkit.WebView
 import androidx.activity.result.ActivityResult
 import androidx.annotation.Keep
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.documentfile.provider.DocumentFile
@@ -44,6 +52,9 @@ import kotlin.concurrent.thread
 private const val MAX_TREE_ENTRIES = 20_000
 private const val MAX_TREE_BYTES = 200L * 1024 * 1024
 private const val MAX_TREE_DEPTH = 64
+private const val COPY_CHANNEL = "khor.filecopy"
+private const val COPY_NOTIFICATION_ID = 4101
+private const val ACTION_CANCEL_COPY = "cloud.khor.files.CANCEL_COPY"
 
 private class TreeBudget {
     var entries = 0
@@ -75,6 +86,9 @@ class KhorFilesPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Volatile
     private var saving = false
+
+    @Volatile
+    private var copyCancelled = false
 
     private var saveSource: File? = null
 
@@ -395,6 +409,70 @@ class KhorFilesPlugin(private val activity: Activity) : Plugin(activity) {
             var readyBatch: String? = null
             var failure: String? = null
             val batchDir = File(activity.cacheDir, "khor-picked/${UUID.randomUUID()}")
+            val notifications = NotificationManagerCompat.from(activity)
+            val canNotify = notifications.areNotificationsEnabled()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val manager = activity.getSystemService(NotificationManager::class.java)
+                if (manager?.getNotificationChannel(COPY_CHANNEL) == null) {
+                    manager?.createNotificationChannel(
+                        NotificationChannel(COPY_CHANNEL, "Folder copy", NotificationManager.IMPORTANCE_LOW),
+                    )
+                }
+            }
+            copyCancelled = false
+            val cancelPending = PendingIntent.getBroadcast(
+                activity,
+                1,
+                Intent(ACTION_CANCEL_COPY).setPackage(activity.packageName),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val cancelReceiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    copyCancelled = true
+                    Log.i("KhorCopy", "cancel requested")
+                }
+            }
+            var receiverRegistered = false
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    activity.registerReceiver(
+                        cancelReceiver,
+                        IntentFilter(ACTION_CANCEL_COPY),
+                        Context.RECEIVER_NOT_EXPORTED,
+                    )
+                } else {
+                    activity.registerReceiver(cancelReceiver, IntentFilter(ACTION_CANCEL_COPY))
+                }
+                receiverRegistered = true
+            } catch (e: Exception) {
+                Log.w("KhorCopy", "cannot listen for cancel", e)
+            }
+            var lastNotify = 0L
+            fun postProgress(entries: Int, bytes: Long, indeterminate: Boolean) {
+                if (!canNotify) return
+                try {
+                    val builder = NotificationCompat.Builder(activity, COPY_CHANNEL)
+                        .setSmallIcon(android.R.drawable.stat_sys_download)
+                        .setContentTitle("Copying selected folder")
+                        .setContentText("$entries items · ${bytes / (1024 * 1024)} MB")
+                        .setOngoing(true)
+                        .setOnlyAlertOnce(true)
+                        .setPriority(NotificationCompat.PRIORITY_LOW)
+                        .setProgress(0, 0, indeterminate)
+                        .addAction(0, "Cancel", cancelPending)
+                    notifications.notify(COPY_NOTIFICATION_ID, builder.build())
+                } catch (e: Exception) {
+                    Log.w("KhorCopy", "cannot post copy progress", e)
+                }
+            }
+            val onProgress: (TreeBudget) -> Unit = { budget ->
+                if (copyCancelled) throw IOException("Folder copy cancelled")
+                val now = SystemClock.elapsedRealtime()
+                if (lastNotify == 0L || now - lastNotify >= 150) {
+                    lastNotify = now
+                    postProgress(budget.entries, budget.bytes, false)
+                }
+            }
             try {
                 val tree = DocumentFile.fromTreeUri(activity, uri)
                     ?: throw IOException("Selected folder is unavailable")
@@ -402,13 +480,28 @@ class KhorFilesPlugin(private val activity: Activity) : Plugin(activity) {
                 if (!root.mkdirs()) {
                     throw IOException("Cannot stage the selected folder")
                 }
-                copyTree(tree, root, 0, TreeBudget())
+                postProgress(0, 0, true)
+                val budget = TreeBudget()
+                Log.i("KhorCopy", "start ${tree.name ?: "folder"}")
+                copyTree(tree, root, 0, budget, onProgress)
+                Log.i("KhorCopy", "done entries=${budget.entries} bytes=${budget.bytes}")
                 readyPath = root.absolutePath
                 readyBatch = batchDir.absolutePath
             } catch (e: Exception) {
                 failure = e.message ?: "Cannot read the selected folder"
+                Log.i("KhorCopy", "stopped: $failure")
                 batchDir.deleteRecursively()
             } finally {
+                if (receiverRegistered) {
+                    try {
+                        activity.unregisterReceiver(cancelReceiver)
+                    } catch (_: Exception) {
+                    }
+                }
+                try {
+                    notifications.cancel(COPY_NOTIFICATION_ID)
+                } catch (_: Exception) {
+                }
                 if (persisted) {
                     try {
                         activity.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -419,6 +512,7 @@ class KhorFilesPlugin(private val activity: Activity) : Plugin(activity) {
             val path = readyPath
             val batch = readyBatch
             val error = failure
+            val cancelled = error == "Folder copy cancelled" || copyCancelled
             activity.runOnUiThread {
                 picking = false
                 if (path != null && batch != null && error == null) {
@@ -429,6 +523,13 @@ class KhorFilesPlugin(private val activity: Activity) : Plugin(activity) {
                     val response = JSObject()
                     response.put("paths", paths)
                     response.put("batches", batches)
+                    invoke.resolve(response)
+                } else if (cancelled) {
+                    // The person cancelled from the progress notification:
+                    // an empty pick means "nothing chosen", not a failure.
+                    val response = JSObject()
+                    response.put("paths", JSArray())
+                    response.put("batches", JSArray())
                     invoke.resolve(response)
                 } else {
                     invoke.reject(error ?: "Cannot read the selected folder")
@@ -617,7 +718,13 @@ class KhorFilesPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    private fun copyTree(source: DocumentFile, target: File, depth: Int, budget: TreeBudget) {
+    private fun copyTree(
+        source: DocumentFile,
+        target: File,
+        depth: Int,
+        budget: TreeBudget,
+        onProgress: (TreeBudget) -> Unit = {},
+    ) {
         if (depth > MAX_TREE_DEPTH) {
             throw IOException("Folder is nested too deeply")
         }
@@ -625,6 +732,7 @@ class KhorFilesPlugin(private val activity: Activity) : Plugin(activity) {
         if (budget.entries > MAX_TREE_ENTRIES) {
             throw IOException("Folder has too many items (limit $MAX_TREE_ENTRIES)")
         }
+        onProgress(budget)
         when {
             source.isDirectory -> {
                 if (!target.mkdirs() && !target.isDirectory) {
@@ -632,10 +740,16 @@ class KhorFilesPlugin(private val activity: Activity) : Plugin(activity) {
                 }
                 for (child in source.listFiles()) {
                     val name = safeName(child.name, "item")
-                    copyTree(child, uniqueChild(target, name), depth + 1, budget)
+                    copyTree(child, uniqueChild(target, name), depth + 1, budget, onProgress)
                 }
             }
             source.isFile -> {
+                onProgress(budget)
+                val parent = target.parentFile
+                val declared = source.length()
+                if (declared > 0 && parent != null && parent.usableSpace < declared + 8L * 1024 * 1024) {
+                    throw IOException("Not enough storage to copy the selected folder")
+                }
                 val input = activity.contentResolver.openInputStream(source.uri)
                     ?: throw IOException("Cannot read ${source.name ?: "a file"}")
                 input.use { stream ->
@@ -648,6 +762,7 @@ class KhorFilesPlugin(private val activity: Activity) : Plugin(activity) {
                             if (budget.bytes > MAX_TREE_BYTES) {
                                 throw IOException("Folder is larger than 200 MB")
                             }
+                            onProgress(budget)
                             output.write(buffer, 0, read)
                         }
                     }
