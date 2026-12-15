@@ -255,6 +255,26 @@
     死亡清理仍未做；最终 release artifacts 未重建；手机现停在
     `87E7F65B…D937`（pid 21887）；ADB 监控 ON，server/tab/临时文件/forward
     已清理。证据 `real-device/41–44` 与 `c2-external-proxy-system-back.log`。
+- **C2g（第 24 轮，原生页面 IME/焦点真机验证通过；无需改代码）**：
+  - 实验 debug `87E7F65B…D937`（pid 21887）上，PC LAN Node server 提供
+    `KHOR IME TEST` 表单（input + SHOW VALUE 按钮），UI 经 host-lab 打开
+    `http://192.168.3.7:8765/form`（tabs title KHOR IME TEST，failed=null）。
+  - 真实 adb 触摸 input(540,550)：Android 调起 `com.baidu.input_huawei/
+    .ImeService`，`dumpsys input_method` `mInputShown=true`、
+    `mIsInputViewShown=true`；截图 46 可见百度/Huawei T9 键盘打开、原生页
+    input 位于键盘上方可用。`adb input text KhorIME123` 实际进入原生
+    WebView；点 SHOW VALUE 后键盘收起（mInputShown=false）且页面显示
+    `VALUE:KhorIME123`（截图 47）。这验证了独立原生 WebView 的输入焦点与
+    IME 文本输入。
+  - 焦点/返回交互：再次点 input（IME 显示）后按系统 BACK → 仅键盘收起
+    （mInputShown=false），同 pid 21887 前台，tabs 仍 `/form`、
+    `KHOR IME TEST`，原生页未关闭；说明 IME 优先消费返回键。
+  - 观察：主 WebView 的 `innerHeight` 在 IME 打开时保持 918 CSS 未缩小，
+    但键盘覆盖区间上方原生页与输入框仍可用；底部字段的 adjustResize/滚动
+    避让未单独实测；未测试中文 IME 组合输入/密码/自动填充/隐藏页面后的
+    焦点恢复。测试后 tab 删除、server 停止、临时文件/forward 清理，
+    ADB 监控 ON；手机仍在该实验 debug、pid 21887。证据 `real-device/45–47`
+    与 `c2-ime-focus.log`。
 
 ## 关键约束（先记住）
 

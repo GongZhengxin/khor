@@ -89,6 +89,13 @@
   历史到头的 BACK 回落到应用 DOM 返回并显示 tab 列表，同 pid 不退出。
   仍仅实验 debug；IME/焦点、错误本地化、cookie 隔离、弹窗/下载/上传/权限、
   WS/WebRTC/QUIC、Activity 重建未做；最终产物未重建。
+- **阶段 C2g（第 24 轮，原生页面 IME/焦点真机验证通过）**：实验 debug
+  经 host-lab 打开 LAN 表单页；真实触摸 input 调起 Huawei/Baidu T9 键盘
+  （mInputShown=true），adb 输入 `KhorIME123` 并在页面点按钮显示
+  `VALUE:KhorIME123`；键盘打开时按系统 BACK 只收键盘，页面仍 `/form`、
+  同 pid 前台。主 WebView innerHeight 仍 918 未随 IME 缩小；底部字段
+  adjustResize/滚动避让、中文组合输入、密码/自动填充、隐藏页焦点恢复
+  未单独验证；错误本地化/隐藏原生错误页仍未做；最终产物未重建。
   见 `ANDROID-NATIVE-PAGES-PLAN.md` 的“实施进展”。
 
 ## 阶段 A：真机验收与 P0 修复（立即，约 1–2 天）

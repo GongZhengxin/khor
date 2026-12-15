@@ -502,3 +502,29 @@
   IME/焦点、cookie/WebStorage 隔离、弹窗/下载/上传/权限、WS/WebRTC/QUIC、
   Activity 重建/进程死亡清理未做；最终 release artifacts 未重建。
 - 证据：`real-device/c2-external-proxy-system-back.log`、41–44 截图。
+
+### 追加：原生页面 IME/焦点与系统返回键（22:09–22:12，实验 debug）
+
+- 构建：实验 debug `87E7F65B…D937`（`235e7503a`），pid `21887`，无需改代码。
+- PC LAN Node server（`0.0.0.0:8765`）提供 `KHOR IME TEST` 表单（input、
+  SHOW VALUE 按钮会把输入写到 `#status`）；Khor UI 经 host-lab 打开
+  `http://192.168.3.7:8765/form`，tabs title `KHOR IME TEST`、failed=null。
+- 真实 adb 触摸原生 WebView 的 input（540,550）：Android 调起
+  `com.baidu.input_huawei/.ImeService`，`dumpsys input_method` 显示
+  `mInputShown=true`、`mIsInputViewShown=true`；截图 46 可见 Huawei/Baidu
+  T9 键盘打开，原生页 input 保持在键盘上方可用（主 WebView `innerHeight`
+  仍为 918 CSS，未缩小）。
+- `adb shell input text KhorIME123` 实际输入到原生 WebView；实点 SHOW VALUE
+  后键盘收起（mInputShown=false），页面显示 `VALUE:KhorIME123`（截图 47）。
+  截图 45 为键盘打开前的表单。
+- 再次点 input（IME 显示）后按系统 BACK：只收起键盘（mInputShown=false），
+  同 pid 21887 仍在前台，tabs 仍是 `/form` + `KHOR IME TEST`，原生页未关闭
+  （IME 优先消费 Back，原生页/应用 Back 未触发）。
+- 清理：测试 tab 经 UI 删除（浏览器显示无网页）；LAN form server 停止
+  （8765 无监听）；手机临时截图删除；CDP forward 移除；ADB 安装监控 ON；
+  手机停在该实验 debug、pid 21887、前台亮屏。
+- **边界**：仅实验 debug；只验证顶部表单项，底部字段的 adjustResize/滚动
+  避让、中文 IME 组合输入、密码/自动填充、软键盘工具栏、隐藏页后的焦点
+  恢复未单独验证；原生 Chromium 错误页/英文错误文案仍在；最终 release
+  artifacts 未重建。
+- 证据：`real-device/c2-ime-focus.log`、45–47 截图。
