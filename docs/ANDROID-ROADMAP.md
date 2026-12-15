@@ -96,6 +96,17 @@
   同 pid 前台。主 WebView innerHeight 仍 918 未随 IME 缩小；底部字段
   adjustResize/滚动避让、中文组合输入、密码/自动填充、隐藏页焦点恢复
   未单独验证；错误本地化/隐藏原生错误页仍未做；最终产物未重建。
+- **阶段 C2h（第 25 轮，失败 UI 清理与本地化通过）**：提交 `09fd8e38b`：
+  main-frame 错误时隐藏 Chromium 错误页（WebView INVISIBLE，DOM 失败 deck
+  保留），onPageStarted 清 failed 并恢复；`page-fail.ts` 映射 Android
+  WebViewClient 错误码到现有中文文案（-6/-7→无法连接到服务器等，原文留
+  detail）。真机实验 debug `FDE092BC…F158`（pid 10180、冷启动 537ms）：
+  本机拒绝 `http://127.0.0.1:59999/` 显示干净失败 deck
+  `无法连接到服务器`+`重试`、无 Chromium 错误页/原始 ERR；启动 host 59999
+  marker 后经 chooser 切 host-lab，借网重开成功显示 `KHOR RECOVER OK`，
+  tabs title URL/device 与 failed=null 一致。仅实测 -6 映射；其他错误码
+  未逐一注入；cookie 隔离、弹窗/下载/上传/权限、Activity 重建等仍缺；
+  最终产物未重建。
   见 `ANDROID-NATIVE-PAGES-PLAN.md` 的“实施进展”。
 
 ## 阶段 A：真机验收与 P0 修复（立即，约 1–2 天）

@@ -528,3 +528,38 @@
   恢复未单独验证；原生 Chromium 错误页/英文错误文案仍在；最终 release
   artifacts 未重建。
 - 证据：`real-device/c2-ime-focus.log`、45–47 截图。
+
+### 追加：失败时隐藏 Chromium 错误页、中文原因与借网恢复（22:15–22:18，实验 debug）
+
+- 提交 `09fd8e38b`：Kotlin `PageRecord.failed`；main-frame `onReceivedError`
+  标记 failed 且将原生 WebView 设 `INVISIBLE`（DOM 失败 deck 保留）；
+  `onPageStarted` 清 failed 并在 `visible` 时恢复 `VISIBLE`；`showPage`
+  对 failed 记录保持隐藏；`openRecord` 重新打开失败记录时 reload。前端
+  `page-fail.ts` 新增 `android.webkit.WebViewClient` 错误码映射（-2 host、
+  -6/-7 connect、-8 timeout、-11 TLS、-3..-5/-9/-10/-12..-16 blocked），
+  `net::ERR_*` 原文保留在 detail。
+- 实验 debug：`VITE_KHOR_ANDROID_PAGES=1`，Vite+Rust 55.21s + Gradle 7s；
+  APK 495,098,655 bytes / SHA-256
+  `FDE092BC213FA0855F17154A27BCB0949879D58B0A51AAFA11402E4E3BA1F158`，
+  v2 签名+zipalign 通过（未归档、非最终产物）；22:16:35 重装成功（ADB
+  安装监控临时 OFF 后恢复 ON）；数据保留；冷启动 `TotalTime: 537ms`，
+  pid `10180`，无 FATAL。
+- 实测：
+  - 新 tab 切到本机 EBG-AN00，真实 adb 输入 `http://127.0.0.1:59999/`
+    （手机 localhost 无监听）→ tabs url 保留、title 空；DOM body/
+    `[data-page-failed]` 为 `127.0.0.1:59999 | 无法连接到服务器 | 重试`；
+    截图 48 为干净浅色背景 + DOM 失败 deck **无 Chromium“网页无法打开”
+    覆盖层、无原始 `net::ERR_*` 文案**，`data-page-retry` 存在。
+  - PC 启动 `0.0.0.0:59999` marker（title `KHOR_RECOVER_OK`）。在失败页点
+    deck title 进编辑，真实点机器头像（97,2263）→选 host-lab：broker 关闭
+    失败页→切换出口→重定向→借网重开；tabs url `http://127.0.0.1:59999/`、
+    title `KHOR_RECOVER_OK`、device host-lab；DOM failed=null、retry=false；
+    截图 49 显示 `KHOR RECOVER OK`；无 FATAL。
+- 清理：测试 tab 经 UI 删除（浏览器无网页）；PC 59999 server 停止；手机
+  临时截图/`ui.xml` 删除；CDP forward 移除；ADB 安装监控 ON；手机留在
+  实验 debug `FDE092BC…F158`、pid 10180、前台亮屏。
+- **边界**：仅实验 debug；仅实测 -6 connection refused 的映射与恢复，其他
+  DNS/timeout/TLS/blocked 错误未逐一注入；子资源失败不变；IME 仅前轮顶部
+  字段验证；cookie/storage 隔离、弹窗/下载/上传/权限、WS/WebRTC/QUIC、
+  Activity 重建/进程死亡清理未做；最终 release artifacts 未重建。
+- 证据：`real-device/c2-error-ux.log`、48–49 截图。

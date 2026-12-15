@@ -275,6 +275,36 @@
     焦点恢复。测试后 tab 删除、server 停止、临时文件/forward 清理，
     ADB 监控 ON；手机仍在该实验 debug、pid 21887。证据 `real-device/45–47`
     与 `c2-ime-focus.log`。
+- **C2h（第 25 轮，失败时隐藏 Chromium 错误页 + Android 错误本地化 + 恢复）**：
+  - 提交 `09fd8e38b`：Kotlin `PageRecord.failed`；main-frame
+    `onReceivedError` 标记 failed 且把原生 WebView 设 `INVISIBLE`（DOM 失败
+    deck 保留）；`onPageStarted` 清 failed 并在 `visible` 时恢复
+    `VISIBLE`；`showPage` 对 failed 记录保持隐藏；`openRecord` 重新打开失败
+    记录时 reload。前端 `page-fail.ts` 新增
+    domain `android.webkit.WebViewClient` 映射：-2 host、-6/-7 connect、
+    -8 timeout、-11 TLS、-3..-5/-9/-10/-12..-16 blocked；原始
+    `net::ERR_*` 留在 detail。
+  - 验证：worktree flag debug（Vite+Rust 55.21s + Gradle 7s；APK
+    495,098,655 bytes / `FDE092BC…F158`，v2 签名+zipalign 通过，未归档、
+    非最终产物）；22:16:35 重装成功（ADB 监控临时 OFF 后恢复 ON）；数据
+    保留；冷启动 537ms、pid `10180`、无 FATAL。
+  - UI：新 tab 切本机 EBG-AN00，真实输入 `http://127.0.0.1:59999/`（手机
+    localhost 无监听）→ tabs title 空、url 保留；DOM body/`data-page-failed`
+    = `127.0.0.1:59999 | 无法连接到服务器 | 重试`；截图 48 是干净浅色背景 +
+    DOM 失败 deck，**没有 Chromium“网页无法打开”覆盖层/原始 ERR 文案**
+    （detail 仍有原文）。随后 PC 起 `0.0.0.0:59999` marker
+    （title `KHOR_RECOVER_OK`）；在失败页点 deck title→编辑，真实点机器
+    头像（97,2263）→选 host-lab：broker 关闭失败页→切出口→重定向→借网
+    重开；tabs url `http://127.0.0.1:59999/`、title `KHOR_RECOVER_OK`、
+    device host-lab；DOM failed=null、retry=false；截图 49 显示
+    `KHOR RECOVER OK`；无 FATAL。证据 `real-device/48–49` 与
+    `c2-error-ux.log`。
+  - 边界：仅实验 debug；仅实测 -6 connection refused 的映射与恢复，其他
+    DNS/timeout/TLS/blocked 错误未逐一注入；子资源失败不变；IME 仅前轮
+    顶部字段验证；cookie/storage 隔离、弹窗/下载/上传/权限、WS/WebRTC/QUIC、
+    Activity 重建/进程死亡清理仍未做；最终 release artifacts 未重建；
+    手机现停在实验 debug `FDE092BC…F158`（pid 10180）；ADB 监控 ON，
+    测试 tab/server/临时文件/forward 已清理。
 
 ## 关键约束（先记住）
 
