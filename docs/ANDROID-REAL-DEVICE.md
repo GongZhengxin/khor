@@ -68,6 +68,12 @@
 
 ### 主机准备
 
+- `host-lab` 是本机 Windows 上的隔离 Khor 节点
+  （`KHOR_HOME=F:\khor-host\home`，`KHOR_NAME=host-lab`），不是另一台
+  物理电脑。本机没有安装 Khor 桌面 GUI（`khor gui` 提示未安装）；本机
+  可见界面是 `host-lab` 的 Web face（`khor web` → `127.0.0.1:5467`，
+  带一次性 key）。2026-12-15 在 Edge 打开该页面，机器列表可见
+  `EBG-AN00 直连 19 ms`、`host-lab 本机`。
 - 宿主机 `host-lab` 节点 `serve` 运行中，`khor devices` 可见本机。
 - 待安装产物（均为 Debug keystore 签名，与文档哈希一致）：
   - `khor-android-debug-arm64.apk`（253.5 MB，`058D0D66…`）

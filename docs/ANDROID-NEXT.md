@@ -1,5 +1,8 @@
 # Android 下一阶段计划
 
+> 实机到位后的阶段划分、出口标准和并行顺序见
+> [ANDROID-ROADMAP.md](ANDROID-ROADMAP.md)。
+>
 > 2026-12-15。模拟器首版验收（[ANDROID-EMULATOR.md](ANDROID-EMULATOR.md)）
 > 已完成；本文记录**完整迁移 / 真机可用**还缺的工作与优先级。
 > 构建和当前限制见 [ANDROID.md](ANDROID.md)。

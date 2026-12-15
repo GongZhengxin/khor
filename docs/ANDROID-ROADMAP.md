@@ -1,0 +1,137 @@
+# Android / HarmonyOS 下一阶段开发路线（2026-12-15）
+
+> 实机已经到位：HUAWEI EBG-AN00，HarmonyOS 4.2.0，Android 12 / API 31，
+> Kirin 990，arm64-v8a，4 KB 页，华为系统 WebView 114.0.5.302。
+> 当前 debug arm64 已安装、冷启动并渲染中文界面，已与宿主机的
+> `host-lab` 节点配对；**功能验收和 release 真机验证尚未开始**。
+> 本文是掌握实机后的执行顺序和每个阶段的出口标准。
+
+## 基线事实
+
+- `host-lab` 是**本机 Windows 上的隔离 Khor 节点**
+  （`KHOR_HOME=F:\khor-host\home`，`KHOR_NAME=host-lab`），不是另一台
+  物理电脑；它的 `khor serve` 在本机运行，手机配对的是这个节点。
+- 本机没有安装 Khor 桌面 GUI（`khor gui` 返回未安装），当前可见的本地
+  界面是 `host-lab` 的 Web face：`http://127.0.0.1:5467`（带一次性 key
+  的链接由 `khor web` 生成）。Edge 中已打开该页面，机器列表可见
+  `EBG-AN00 直连 19 ms`、`host-lab 本机`。
+- 目前 APK 仍为 `f404fee0d` 的统一重建产物（debug/release arm64 等）；
+  真机只安装了 debug arm64。手机端状态变化只发生在 app 安装、配对和权限
+  授权，没有修改系统设置或账号。
+
+## 阶段 A：真机验收与 P0 修复（立即，约 1–2 天）
+
+**目标**：在真实 HarmonyOS 上把“能启动”推进到“核心流程可用”，建立
+真机缺陷清单，不先开发新功能。
+
+1. **Smoke 验收矩阵**（debug arm64）：
+   - 冷/热启动、会话列表、与 `host-lab` 的 Direct/中继路径、同步、
+     远程终端（PowerShell/CMD 回显）、会话断开恢复；
+   - SAF 目录/单文件、复制进度通知/取消、低磁盘错误、文件导出与 `file://`
+     链接、系统分享、外部浏览器；
+   - 通知允许/拒绝、通知点击、权限弹窗生命周期（`scan_ui_begin/end`）、
+     相机权限/真实扫码、Baidu 华为输入法的中文组字；
+   - 系统返回键、软键盘、横竖屏/挖孔、后台 30 秒/5 分钟/锁屏、飞行模式
+     与 Wi-Fi 切换、进程被杀后的持久化；
+   - 记录 cold/warm 启动耗时、内存、ANR、崩溃、`_mcp_worker` 计数。
+2. **真机专项排查**：
+   - 手机机器列表显示“中继 ~1.2–3 s”、宿主机/Web face 显示“直连”
+     的差异：确认是路径切换延迟、IPv6/局域网不可达还是单纯的测量差异；
+     若同一 Wi-Fi 仍走中继，记录并分析 iroh/防火墙/AP 隔离。
+   - 华为安装流程：风险提示 → AppGallery 风险页 → HMS“找回密码/设置新
+     密码”界面（未改账号，按返回退出后安装成功）。把这条流程写进真机
+     安装说明，避免后续误操作账号；不要保存/输入用户的华为账号密码。
+3. **出口标准**：真机验收报告（截图 + logcat + 设备/APK 哈希）完成；
+   P0（崩溃、无法启动、无法配对、数据损坏、通知/权限误挂起）清零；
+   P1 缺陷有明确处置或挂账。
+
+## 阶段 B：release 真机验证与分发硬化（与 A 后半并行，约 1–2 天）
+
+1. 安装 `release-test-arm64.apk`（R8，Debug keystore），复验阶段 A
+   的核心路径；重点验证 R8 后 `KhorFilesPlugin`、通知/分享/SAF、
+   WebView 加载与 `_mcp_worker` 行为。
+2. 验证 debug→release（同 debug 签名）升级是否保留身份/配对/设置。
+3. 本轮真机为 4 KB 页；保留 16 KB 对齐，但不要把它说成 16 KB 真机验证。
+4. 生产分发准备：由用户保管的生产 keystore、arm64+x86_64 的 AAB、
+   Play/GitHub Release 渠道决策、版本号/变更记录/权限说明；托管 CI
+   （GitHub hosted runner）实际跑通。
+5. **出口标准**：release arm64 在真机通过核心验收；升级不丢数据；
+   可复核的签名/AAB/CI 产物与记录。
+
+## 阶段 C：内嵌网页/借网（最大产品缺口，约 3–5 天，分三段）
+
+前置事实：三轮探针已确认 `ProxyController` 进程级代理、主界面 IPC 不受
+影响、真实 borrow 的 HTTP/HTTPS/302/POST 可用；Chromium 对 `127.0.0.1`
+默认绕过代理，需复用 `khor_gui_core::web::hold_loopback`。**`pagesHere`
+仍为 false，不能直接把开关打开。**
+
+### C1. 前端“一次一个出口”结构（先做，独立可回归）
+
+- 把目前按标签的 borrow/exit 提升到落点级：一屏只有一个出口，所有标签
+  共用；换出口时重载全部页面，禁止后台标签静默走错网。
+- 出口选择器、页面重载、保留/释放租约的 UI 行为与 iOS/桌面规则对齐；
+  在没有 native-pages 时保持 `pagesHere=false`。
+- 出口标准：桌面/模拟器回归通过，不改变现有无页面路径的行为。
+
+### C2. Android `native-pages` 插件 MVP
+
+- 独立 Kotlin 插件（与 `native-files` 分工）：子 WebView 覆盖层、几何
+  `move_page`、`hide/show/close`、`open_page` 的 borrow 生命周期、
+  `ProxyController` 单出口、`hold_loopback`、页面加载失败态。
+- 最小事件/状态：`page:went`、`page:title`、页面 steps/back-forward、
+  系统返回键、IME/键盘几何。
+- 安全边界：只接受必要页面消息，校验来源/main frame/tab 代次；外部页面
+  不得注入 Tauri 通用 IPC；页面 shim 注入（`page_shim.js`）。
+- 出口标准：可在 feature flag 后打开单页并关闭；`pagesHere` 仍默认 false。
+
+### C3. 完整语义与真机验收
+
+- deck/sheet/ground、下载/上传、弹窗、通知/分享与原生页面协调；
+  Cookie/localStorage 不跨出口；WS/WSS、切换出口重载、关闭标签/Activity
+  重建后的租约释放；两台机器同名域名/同端口测试；真机华为 WebView 114
+  与 API 37 模拟器复验。
+- 只有 C1–C3 全部通过后才恢复 Android `pagesHere=true`，并更新
+  `docs/ANDROID-NEXT.md` 的出口结论。
+- **出口标准**：借网页面在真机可用，切换出口不会静默走错网，无页面泄漏
+  Tauri IPC；否则保留 `page-needs-desktop` 拒绝路径。
+
+## 阶段 D：可靠性与旧系统矩阵（C 并行/之后，约 2–4 天）
+
+1. SAF：in-app 进度 UI（通知权限被拒时的替代）、低磁盘失败路径实测、
+   大目录在预算边界的行为；拖拽/复制进度更平滑。
+2. 通知：点击回会话、拒绝后再次请求策略、渠道/声音/免打扰；与阶段 A
+   的真机结果对齐。
+3. 后台：评估 dataSync 前台服务/`push_grace` 等价宽限，覆盖后台传输；
+   在华为省电策略下实测存活/恢复时长。
+4. 相机：真实扫码（对 QR 视角/对焦/取消/拒绝），中文 IME 横竖屏/挖孔。
+5. 旧系统/WebView 矩阵：API 24–29 或更新的 Android 10 + 可用 WebView；
+   HarmonyOS 4.2/华为 WebView 114 作为真实基线记录。
+6. 手机本地 Khor Agent/MCP worker：明确产品边界；若需要，改为进程内
+   worker 或原生 helper，不再依赖 `current_exe()` 重入。
+
+## 阶段 E：最终验收与发布（约 1 天）
+
+- 统一重建全部产物（不能出现代码/产物哈希漂移）；真机 debug + release
+  回归清单；审计 `tsc`、`mobile:static`、YAML、apksigner、zipalign、
+  `artifacts/` 证据索引；清理测试设备上的临时测试数据。
+- 更新 `docs/ANDROID-ACCEPTANCE.md` 与真机记录；明确仍未完成的阻塞，
+  不把探针/模拟器结果写成真机通过。
+
+## 优先级与并行建议
+
+1. **A → B**：先利用现有真机把核心流程和 release 打通，尽早发现
+   HarmonyOS/华为安装/WebView 114 的特有问题。
+2. **C1 可立即安排**（不依赖真机），然后 C2/C3；C 是完整迁移的最大
+   产品缺口，但不能绕过“一次一个出口”的前置改造。
+3. **D** 中 SAF/通知/后台与 A/B 的真机结果强相关，按缺陷优先级插入。
+4. **E** 在所有阶段结束后做一次统一重建与证据审计；任何新增 Android
+   代码变化都要重跑相关真机/模拟器用例。
+
+## 当前真机立即可做的 5 件事
+
+1. 在 debug arm64 上走会话同步、远程终端、SAF、通知、返回/后台、键盘
+   这几条核心路径并记录截图/logcat。
+2. 核实手机“中继”和宿主/Web face“直连”的路径差异。
+3. 安装 release arm64 并做同套 smoke；再验证同签名升级保留身份。
+4. 把发现的 P0 修掉，形成真机缺陷清单；不要同时开始 native-pages 实现。
+5. 进入 C1：先设计/实现前端“一屏一个出口”结构并做桌面回归。
