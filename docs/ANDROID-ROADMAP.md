@@ -79,6 +79,16 @@
   后新 navigation/revision finished。错误文案仍英文，Chromium 原生错误页
   仍在 DOM deck 后面；非 loopback 外部站点、stop 视觉、系统返回/IME/cookie
   隔离等仍缺；最终产物未重建。
+- **阶段 C2f（第 23 轮，非 loopback 代理/HTTPS + 系统返回键通过）**：
+  实验 debug 在真机 UI 经 host-lab 打开 LAN 非 loopback URL
+  `http://192.168.3.7:8765/ext`，server 记录的请求源为 host LAN 地址
+  192.168.3.7（非手机 192.168.1.106），证明 host 侧 proxy 发起；随后
+  `https://example.com/` 真实加载，title `Example Domain`、device host-lab、
+  failed=null。提交 `235e7503a` 加系统返回接线：原生页可见且有历史时
+  `handleSystemBack` 消费 BACK 调 `goBack()`（tabs/steps 同步到 `/ext`）；
+  历史到头的 BACK 回落到应用 DOM 返回并显示 tab 列表，同 pid 不退出。
+  仍仅实验 debug；IME/焦点、错误本地化、cookie 隔离、弹窗/下载/上传/权限、
+  WS/WebRTC/QUIC、Activity 重建未做；最终产物未重建。
   见 `ANDROID-NATIVE-PAGES-PLAN.md` 的“实施进展”。
 
 ## 阶段 A：真机验收与 P0 修复（立即，约 1–2 天）

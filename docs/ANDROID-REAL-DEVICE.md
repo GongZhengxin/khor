@@ -458,3 +458,47 @@
   键、IME、权限/弹窗/下载/上传、cookie 隔离、Activity 重建未测；最终
   release artifacts 未重建。
 - 证据：`real-device/c2-navigation-state.log`、39–40 截图。
+
+### 追加：非 loopback 代理、HTTPS 与 Android 系统返回键（22:04–22:10，实验 debug）
+
+- **外部/非 loopback 代理**（实验 debug `DDCFD87C…254C`，pid `11754`）：
+  PC Ethernet `192.168.3.7`；手机 wlan0 `192.168.1.106/24`。PC 上 Node
+  marker server 绑定 `0.0.0.0:8765` 并记录 `socket.remoteAddress`。
+  - Khor 浏览器 UI 新 tab（默认 host-lab），真实 adb 输入
+    `http://192.168.3.7:8765/ext` 并 Enter：`tabs_list`
+    url=`http://192.168.3.7:8765/ext`、title=`KHOR_EXT_PROXY_OK`、
+    device=host-lab；DOM failed=null；截图 41 显示 KHOR EXT PROXY OK。
+    server 日志 `REQ /ext from 192.168.3.7`（host LAN 地址），**不是手机
+    192.168.1.106** → 非 loopback URL 的请求确实由 host 侧 borrow proxy
+    发起（截图 41）。
+  - 新 tab（host-lab）真实输入 `https://example.com/`：8 秒后 `tabs_list`
+    url=`https://example.com/`、title=`Example Domain`、device=host-lab、
+    failed=null；截图 42 显示真实 example.com 页面；logcat 无
+    FATAL/ERR_TUNNEL/ERR_PROXY。HTTPS CONNECT 经 borrowed proxy 可用。
+- **系统返回键**（提交 `235e7503a`；仅 Kotlin `KhorPagesPlugin` +
+  `MainActivity`，Gradle 增量 9s；实验 debug
+  `87E7F65B3EA9025C13013E655991B570985382F33073B6355310077312F3D937`，
+  495,098,655 bytes，v2 签名+zipalign 通过，未归档）：
+  - `KhorPagesPlugin.companion` 存 active 实例，`handleSystemBack()` 只在
+    可见原生页 `canGoBack()` 时 `goBack()` 并返回 true；MainActivity
+    `handleOnBackPressed` 先调用它，false 才走既有 `window.__khorAndroidBack`。
+  - 22:07:30 临时关 ADB 安装监控重装成功，恢复 ON（checked=true、
+    secure=1）；数据保留；force-stop 冷启动 523ms，pid `21887`，无 FATAL。
+  - 两页 LAN marker（`/ext` title `KHOR_EXT_PROXY_OK` → 链接 `/ext2` title
+    `KHOR_EXT_TWO`）：实点 EXT NEXT PAGE → tabs `/ext2`+`KHOR_EXT_TWO`，
+    `page_steps {back:true,forward:false}`。按**系统 BACK**
+    (`adb shell input keyevent 4`)：同 pid 21887、MainActivity 仍前台；
+    tabs 回 `/ext`+`KHOR_EXT_PROXY_OK`；`page_steps
+    {back:false,forward:true}`；截图 43 为 HOME 页面且前进箭头可用；
+    server 日志再次收到 `/ext`（源 192.168.3.7）。
+  - 在首条历史再按系统 BACK（页面无法回退）→ 回落到应用 DOM 返回：
+    tab 列表显示两个 tab（截图 44），同 pid 前台，未退出应用。
+- 清理：两个测试 tab 通过 UI 删除（`tabs_list` count 0、浏览器显示无网页）；
+  LAN marker server 停止（8765 无监听）；手机临时截图/`ui.xml` 删除；CDP
+  forward 移除；ADB 安装监控 ON；手机留在实验 debug `87E7F65B…D937`、
+  pid 21887、前台亮屏。
+- **边界**：仍仅实验 debug；HTTP LAN 有 server 端源地址证明，HTTPS 仅据
+  真实页面/title/device 判断（未独立抓包）；错误英文与 Chromium 错误页、
+  IME/焦点、cookie/WebStorage 隔离、弹窗/下载/上传/权限、WS/WebRTC/QUIC、
+  Activity 重建/进程死亡清理未做；最终 release artifacts 未重建。
+- 证据：`real-device/c2-external-proxy-system-back.log`、41–44 截图。

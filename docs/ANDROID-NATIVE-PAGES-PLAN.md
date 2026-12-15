@@ -225,6 +225,36 @@
     最终 release artifacts 未重建，手机现停在实验 debug `DDCFD87C…254C`
     （pid 11754）；ADB 安装监控 ON，测试 server、tab、临时文件与 forward
     已清理。
+- **C2f（第 23 轮，非 loopback 代理 + HTTPS + 系统返回键真机通过）**：
+  - **外部代理**（实验 debug `DDCFD87C…254C`，pid 11754）：电脑 Ethernet
+    `192.168.3.7`，手机 wlan0 `192.168.1.106/24`。Node marker server 绑定
+    `0.0.0.0:8765` 并记录 `socket.remoteAddress`。UI 新建 tab（默认
+    host-lab）输入 `http://192.168.3.7:8765/ext`：tabs_list 为
+    url `.../ext` / title `KHOR_EXT_PROXY_OK` / device host-lab，failed=null；
+    server 日志显示请求源为 **192.168.3.7（host 自身 LAN 地址）而非手机
+    192.168.1.106**，证明非 loopback URL 也由 host 侧 borrow proxy 发起
+    （截图 41）。接着同 UI 输入 `https://example.com/`（新 tab、host-lab）：
+    8 秒后 tabs_list url `https://example.com/`、title `Example Domain`、
+    device host-lab、failed=null；截图 42 为真实 example.com 页面，logcat
+    无 FATAL/ERR_TUNNEL/ERR_PROXY。HTTPS CONNECT 经 borrowed proxy 可用。
+  - **系统返回键**（提交 `235e7503a`，仅 Kotlin `KhorPagesPlugin`+
+    `MainActivity`；Gradle 增量 9s；实验 debug `87E7F65B…D937`，
+    495,098,655 bytes，v2 签名+zipalign 通过，未归档）：插件 companion 保存
+    active 实例，`handleSystemBack()` 只在可见原生页 `canGoBack()` 时调用
+    `goBack()` 并返回 true；MainActivity 的 `handleOnBackPressed` 先问它，
+    false 才走原有 `window.__khorAndroidBack`。真机 pid `21887`、冷启动
+    523ms、无 FATAL：host-lab 两页 LAN marker（`/ext` → `/ext2`），实点
+    EXT NEXT PAGE 后 tabs `/ext2`+`KHOR_EXT_TWO`、steps back=true；按系统
+    BACK → 同 pid/MainActivity 前台，tabs 回 `/ext`+`KHOR_EXT_PROXY_OK`，
+    steps `{back:false,forward:true}`（截图 43），server 再次收到 `/ext`
+    请求（源 192.168.3.7）；再按一次 BACK（页面已无可回退）→ 回落到应用
+    DOM 返回，显示浏览器 tab 列表（截图 44），同 pid 未退出。
+  - 边界：仍仅实验 debug；HTTP LAN 有 server 端源地址证明，HTTPS 只据真实
+    页面/title/device 判断（未独立抓包）；错误英文/Chromium 错误页、IME/焦点、
+    cookie 隔离、弹窗/下载/上传/权限、WS/WebRTC/QUIC、Activity 重建/进程
+    死亡清理仍未做；最终 release artifacts 未重建；手机现停在
+    `87E7F65B…D937`（pid 21887）；ADB 监控 ON，server/tab/临时文件/forward
+    已清理。证据 `real-device/41–44` 与 `c2-external-proxy-system-back.log`。
 
 ## 关键约束（先记住）
 
