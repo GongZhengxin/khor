@@ -26,6 +26,7 @@
 // screen, and the browsing windows it opened do not close with it.
 import { dropWebBorrow } from "@/api";
 import { closeNativePage } from "@/lib/native-page-open";
+import { singleExitPages } from "@/lib/here";
 
 class RetentionOwners {
   private collections = new Map<string, readonly string[]>();
@@ -60,6 +61,32 @@ const pageOwners = new RetentionOwners();
 const open = new Map<string, string>();
 const dropping = new Map<string, Promise<void>>();
 
+/** A process that dies (or an Activity that is recreated) takes this ledger
+ * with it but leaves the borrow alive in the resident serve. Keep the
+ * Android single-exit sessions in localStorage so the next broker start can
+ * give them back before dialling a fresh one. */
+const BORROW_STORE = "khor.page.borrows";
+
+function readPersistedBorrows(): string[] {
+  if (typeof localStorage === "undefined") return [];
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(BORROW_STORE) ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === "string" && s.length > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writePersistedBorrows(): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    if (open.size > 0) localStorage.setItem(BORROW_STORE, JSON.stringify([...new Set(open.values())]));
+    else localStorage.removeItem(BORROW_STORE);
+  } catch {
+    /* storage is a recovery hint, never the owner of a lease */
+  }
+}
+
 function dropSession(session: string): Promise<void> {
   const before = dropping.get(session);
   if (before) return before;
@@ -81,6 +108,7 @@ function dropSession(session: string): Promise<void> {
  */
 export function holdBorrow(device: string, session: string, owner = "page"): void {
   open.set(device, session);
+  writePersistedBorrows();
   borrowOwners.acquire(device, owner);
   sweepBorrows();
 }
@@ -111,11 +139,14 @@ export function releaseBorrows(keep: readonly string[], owner = "page"): void {
 
 function sweepBorrows(): void {
   const wanted = borrowOwners.wanted();
+  let changed = false;
   for (const [device, session] of [...open]) {
     if (wanted.has(device)) continue;
     open.delete(device);
+    changed = true;
     void dropSession(session);
   }
+  if (changed) writePersistedBorrows();
 }
 
 /**
@@ -126,9 +157,11 @@ function sweepBorrows(): void {
  * drop is forgotten on purpose, the same rule `releaseBorrows` follows.
  */
 export async function dropAllBorrows(): Promise<void> {
-  const sessions = [...new Set([...open.values(), ...dropping.keys()])];
+  const persisted = singleExitPages ? readPersistedBorrows() : [];
+  const sessions = [...new Set([...open.values(), ...dropping.keys(), ...persisted])];
   borrowOwners.clear();
   open.clear();
+  writePersistedBorrows();
   await Promise.allSettled(sessions.map(dropSession));
 }
 
