@@ -187,9 +187,9 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
                 return null
             }
 
-            override fun onReceivedTitle(view: WebView, title: String?) {
+            override fun onReceivedTitle(view: WebView, title: String) {
                 val record = records[tab]
-                if (record?.view !== view || title.isNullOrBlank() || title == record.reportedTitle) return
+                if (record?.view !== view || title.isBlank() || title == record.reportedTitle) return
                 record.reportedTitle = title
                 nativePageEvent(tab, "title", title)
             }
