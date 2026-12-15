@@ -997,3 +997,29 @@
   已清理，CDP forward 移除。手机现运行最终 release-test arm64、pid9467。
 - 边界：真机通知栏可见性/点击、通知 deep-link 到特定会话、进程被杀后
   通过通知冷启动未验证；其余缺口不变。
+
+### 追加：第 38 轮最终 release-test arm64 交互式终端输入/输出复验（2026-12-16）
+
+- 手机仍为最终 `khor-android-release-test-arm64.apk`（`7F13CE0E…B17A`，
+  R8 release，flags 无 DEBUGGABLE，pid 9467），在会话列表。
+- 真实 adb 点现有 `powershell.exe / (base)` 行 (350,535) → 5s 后终端；
+  真实点终端内容区 (450,1500) → 华为输入法弹出，`dumpsys input_method`
+  报 `mInputShown=true`；此时截图显示终端 + IME + Esc/Ctrl/Tab/粘贴等
+  终端键。未点底部 pill（此前点它会打开新会话标签页 sheet；已取消，
+  未创建数据）。
+- 经 adb `input text 'echo%sKHOR_FINAL_INPUT_OK'`（`%s` 为空格）后
+  `input keyevent 66`(Enter)；3s 后截图
+  `real-device/64-final-release-arm64-terminal-input-output.png` 显示终端
+  scrollback 中真实命令回显（因行宽换行）与输出 `KHOR_FINAL_INPUT_OK`、
+  新的 PowerShell 提示符，IME 仍可见；清 logcat 后无 FATAL。
+- 结论：在最终默认 release-test arm64（C1–C4 dormant、pagesHere=false）上，
+  不仅能只读附着（第 35 轮），还可聚焦终端输入（IME 显示）、注入一条
+  无害命令并收到真实输出；补齐最终 release 包的交互式终端核心链路。
+- 清理：BACK 隐藏键盘/离开终端，`am start -n io.github.colehank.khor/
+  .MainActivity` 恢复最终 release 包前台会话列表；pid9467、ADB 监控 ON、
+  font_scale1.0；手机临时 ri-*.png 删除；只在现有 PowerShell 历史留一条
+  无害 echo。
+- 边界：输入是 adb `input text`/`keyevent` 注入，不是人工软键盘逐键或中文
+  IME 组字；仅一条 echo；最终新哈希未重测长输出、控制键、横竖屏、后台；
+  release WebView CDP 未使用；日志
+  `real-device/final-release-terminal-input.log`。其余缺口不变。

@@ -17,15 +17,17 @@
   Android 12 API31）安装最终 debug arm64 与 release-test arm64；API 37 /
   16 KB 页 `khor-api37-16k` 模拟器安装最终 debug x86_64、release-test
   x86_64 与 universal release APK。全部启动到机器/会话页，无 FATAL；
-  final release-test arm64 还真实打开现有 `powershell.exe` 会话并只读附着
-  终端（显示真实 scrollback，截图 63/63a）。详见下方验证矩阵。
+  final release-test arm64 还真实打开现有 `powershell.exe` 会话、聚焦终端
+  输入（IME 显示）并执行一条无害 echo 收到真实输出（第 35 轮只读附着
+  截图 63/63a；第 38 轮交互式输入/输出截图 64）。详见下方验证矩阵。
 - **核心应用历史验收**（较早 `4f8902407` 包，代码大多沿用）：模拟器
   API 36/37、真机 debug/release 通过配对与 `host-lab` Direct、会话同步、
   远程终端、SAF 目录/文件/复制进度取消、FileProvider、系统分享、通知
   允许/拒绝、相机权限 guard/预览、百度中文 IME、系统返回/安全区等；
   真机还完成 5m15s 后台存活与真实离线→恢复重连。这些详细项**未在最终
   新哈希上逐项重跑**；最终包已做安装启动/会话/机器页 smoke，release-test
-  arm64 另补只读会话/终端附着（截图 63）。
+  arm64 另补只读会话/终端附着（截图 63）与 adb 注入终端输入→真实输出
+  `KHOR_FINAL_INPUT_OK`（截图 64）。
 - **Android 原生网页能力（C1–C4）**：已实现单出口 broker、独立原生
   WebView 插件、loading/failure/retry 与中文错误、系统返回、非 loopback
   与 HTTPS 借网、IME（顶部字段）、跨出口清存储、Activity 重建重绑、
@@ -69,7 +71,7 @@ keystore 签名，`META-INF/ANDROIDD.SF/.RSA`，verify exit 0。release-test
 | 产物 | 环境 | 实际验证 |
 |---|---|---|
 | debug arm64 `D75C137D…` | EBG-AN00 真机 | 安装成功；冷启动 COLD 545ms、pid1787、无 FATAL；会话/机器页正常，更多菜单无浏览器入口；截图 `real-device/60` |
-| release-test arm64 `7F13CE0E…` | EBG-AN00 真机 | 覆盖安装成功；冷启动 COLD 227ms、pid4827、flags 无 DEBUGGABLE、无 FATAL；会话页 + 真实点“机器”显示 live 机器列表；第 35 轮真实点现有 `powershell.exe (base)` 会话并只读附着终端显示真实 scrollback；截图 `real-device/61–63/63a`；手机现运行此包 |
+| release-test arm64 `7F13CE0E…` | EBG-AN00 真机 | 覆盖安装成功；冷启动 COLD 227ms、pid4827、flags 无 DEBUGGABLE、无 FATAL；会话页 + 真实点“机器”显示 live 机器列表；第 35 轮真实点现有 `powershell.exe (base)` 会话并只读附着终端显示真实 scrollback；第 38 轮真实点终端内容区→IME 显示→adb 输入 `echo KHOR_FINAL_INPUT_OK`+Enter→真实输出与新提示符（截图 `real-device/61–64`；当前 pid9467）；手机现运行此包 |
 | debug x86_64 `B3840736…` | API37/16KB 模拟器 | 安装成功；force-stop 后 COLD 2574ms、pid2003、无 FATAL；约 20s UI 加载完成后机器页 host-lab 8ms Direct；截图 `emulator/26`。第 36 轮同包 CDP 发 `notify_finished`→HOME→通知栏真实点 Khor 通知→同 pid2857 回前台并恢复原机器页（截图 `emulator/29/30`） |
 | release-test x86_64 `D4BE29A6…` | API37/16KB 模拟器 | 安装成功；启动 pid5315、KhorPages loaded、无 FATAL；约 22s 后机器页 host-lab 11ms Direct；截图 `emulator/27` |
 | universal release APK `F7D0426D…` | API37/16KB 模拟器 | 安装成功；COLD 1242ms、Displayed +1s242ms、pid7146、无 FATAL；约 22s 后机器页 host-lab 5ms Direct；截图 `emulator/28` |
@@ -166,4 +168,5 @@ keystore 签名，`META-INF/ANDROIDD.SF/.RSA`，verify exit 0。release-test
   `artifacts/android/verification-aab-bundletool.txt`
 - `artifacts/android/real-device/60–62` 截图、`c2-*`/`c3-*`/`c4-*` 日志与 28–59 截图
 - `artifacts/android/real-device/63–63a` 截图、`final-release-session-smoke.log`
+- `artifacts/android/real-device/64` 截图、`final-release-terminal-input.log`
 - `artifacts/android/previous-4f8902407/`（旧最终产物与验证文件）

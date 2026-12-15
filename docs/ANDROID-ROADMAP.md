@@ -241,6 +241,15 @@
   约 40s 后截图 31 显示机器页（host-lab 6ms Direct）。关闭“AAB 未安装”
   边界；Play 分发、device-specific split APK 与生产签名仍未验证。证据
   `emulator/final-aab-bundletool-smoke.log`、`verification-aab-bundletool.txt`。
+- **最终 release arm64 交互终端复验（第 38 轮）**：在最终
+  `khor-android-release-test-arm64.apk`（`7F13CE0E…B17A`，R8，无
+  DEBUGGABLE，pid9467）真实点现有 `powershell.exe (base)` 会话 → 点终端
+  内容区 (450,1500) → 华为 IME 弹出（`mInputShown=true`）→ adb
+  `input text 'echo%sKHOR_FINAL_INPUT_OK'` + Enter → 终端出现真实输出
+  `KHOR_FINAL_INPUT_OK` 与新提示符（截图 64、`final-release-terminal-input.log`），
+  无 FATAL；补齐最终 release 包“交互式输入→执行→输出”核心链路（第 35
+  轮为只读附着）。输入经 adb 注入非人工软键盘/中文组字，仅一条 echo；
+  其余迁移/发布缺口不变。
   见 `ANDROID-NATIVE-PAGES-PLAN.md` 的“实施进展”。
 
 ## 阶段 A：真机验收与 P0 修复（立即，约 1–2 天）
