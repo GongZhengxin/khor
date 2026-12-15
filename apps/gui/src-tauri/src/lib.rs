@@ -3184,7 +3184,14 @@ async fn control_page_navigation(
 /// The current lifecycle snapshot belongs to the native page owner.
 #[tauri::command]
 fn page_state(tab: String) -> Option<khor_gui_core::web::PageNavigationState> {
-    page_navigation::snapshot(&tab)
+    #[cfg(target_os = "android")]
+    {
+        tauri_plugin_khor_pages::state(&tab)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        page_navigation::snapshot(&tab)
+    }
 }
 
 /// A snapshot of the actual native session history. Null means that this
@@ -3976,6 +3983,7 @@ async fn open_page(
             proxy,
             browser_agent.as_deref(),
             shim,
+            if direct { "" } else { machine.as_str() },
             at.x,
             at.y,
             at.w,

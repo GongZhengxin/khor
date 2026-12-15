@@ -8,6 +8,7 @@ links = "tauri-plugin-khor-pages"
 tauri = { version = "2", default-features = false }
 serde_json.workspace = true
 jni = "0.21"
+khor-gui-core = { path = "../core" }
 
 [build-dependencies]
 tauri-plugin = { version = "2", features = ["build"] }

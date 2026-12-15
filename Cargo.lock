@@ -9532,6 +9532,7 @@ name = "tauri-plugin-khor-pages"
 version = "0.2.0"
 dependencies = [
  "jni 0.21.1",
+ "khor-gui-core",
  "serde_json",
  "tauri",
  "tauri-plugin",

@@ -1,12 +1,14 @@
 package cloud.khor.pages
 
 import android.app.Activity
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -24,6 +26,7 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -197,6 +200,7 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
             override fun onPageFinished(view: WebView, url: String) {
                 val record = records[tab]
                 if (record?.view !== view) return
+                nativePageEvent(tab, "finish", url)
                 reportUrl(tab, record, url)
                 reportSteps(tab, record)
             }
@@ -206,6 +210,26 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
                 if (record?.view !== view) return
                 if (!url.isNullOrBlank()) reportUrl(tab, record, url)
                 reportSteps(tab, record)
+            }
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                if (records[tab]?.view !== view) return
+                nativePageEvent(tab, "begin", url ?: "")
+            }
+
+            override fun onPageCommitVisible(view: WebView, url: String?) {
+                if (records[tab]?.view !== view) return
+                nativePageEvent(tab, "commit", url ?: "")
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (!request.isForMainFrame || records[tab]?.view !== view) return
+                val payload = JSONObject()
+                    .put("url", request.url.toString())
+                    .put("code", error.errorCode)
+                    .put("description", error.description?.toString() ?: "page load failed")
+                    .toString()
+                nativePageEvent(tab, "fail", payload)
             }
         }
         // The shim is only ever supplied by Rust for a borrowed page, after
@@ -463,7 +487,10 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
                     "back" -> if (view.canGoBack()) view.goBack()
                     "forward" -> if (view.canGoForward()) view.goForward()
                     "reload", "retry", "pass" -> view.reload()
-                    "stop" -> view.stopLoading()
+                    "stop" -> {
+                        view.stopLoading()
+                        nativePageEvent(args.tab, "cancel", "")
+                    }
                     else -> {
                         invoke.reject("no such native navigation control: ${args.way}")
                         return@runOnUiThread
