@@ -233,6 +233,14 @@
   的模拟器证据；HarmonyOS 通知栏可见/点击、deep-link 到特定会话、进程
   被杀后的通知冷启动仍缺。详见 `ANDROID-EMULATOR.md` 第 36 轮、
   `emulator/final-notification-click.log`。
+- **AAB 安装路径补齐（第 37 轮）**：官方 bundletool 1.18.3 对最终
+  universal AAB `276B2643…3A67` 执行 `build-apks --mode=universal`
+  （debug keystore 冒烟签名）成功，生成 universal.apk 370,956,852 bytes
+  SHA-256 `4866C063…3CCE`；v2 验签+16KB zipalign 通过；API37/16KB 模拟器
+  `adb install -r` Success、COLD 972ms/pid2785、无 DEBUGGABLE、无 FATAL，
+  约 40s 后截图 31 显示机器页（host-lab 6ms Direct）。关闭“AAB 未安装”
+  边界；Play 分发、device-specific split APK 与生产签名仍未验证。证据
+  `emulator/final-aab-bundletool-smoke.log`、`verification-aab-bundletool.txt`。
   见 `ANDROID-NATIVE-PAGES-PLAN.md` 的“实施进展”。
 
 ## 阶段 A：真机验收与 P0 修复（立即，约 1–2 天）

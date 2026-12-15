@@ -394,3 +394,37 @@ debug x64（`E00E1FEB...`）。最终统一重建后的 x64 release
   已验证；它不验证通知 deep-link 到特定会话、进程被杀后的通知冷启动、
   HarmonyOS 通知栏可见性/点击，也没有复测权限请求 UI（本轮用 `pm grant`）。
   证据 `emulator/29–30*.png`、`emulator/final-notification-click.log`。
+
+## 第 37 轮：最终 universal AAB 经官方 bundletool 生成 APK 并实际安装（2026-12-16）
+
+- 目的：闭合“AAB 仅静态验证/未直接安装”的边界。用官方
+  **bundletool 1.18.3**（GitHub release `bundletool-all-1.18.3.jar`，
+  32,520,401 bytes）从最终 `khor-android-release-test-universal.aab`
+  （169,370,676 bytes，`276B2643…3A67`，JDK17 jarsigner + debug keystore）
+  执行：
+  `build-apks --mode=universal --overwrite --ks=debug.keystore
+  --ks-key-alias=androiddebugkey --ks-pass=pass:android --key-pass=pass:android`。
+  exit 0；输出 `.apks` 370,957,160 bytes，含 `toc.pb` 与 `universal.apk`
+  370,956,852 bytes。
+- 生成 `universal.apk` SHA-256
+  `4866C063DEB0C8F65524CA92AE59428F713AF26BDBF41BE5B6F25023C17C3CCE`；
+  aapt2：`io.github.colehank.khor` versionCode2000/versionName0.2.0/
+  minSdk24/targetSdk37；apksigner v2 `Verifies`；`zipalign -c -P 16 4`
+  exit0（debug keystore 签名，冒烟用途）。
+- API37/16KB `khor-api37-16k`（x86_64，headless）：
+  `adb install -r universal.apk` **Success**；force-stop 后 `am start -W`
+  Status ok / **COLD 972ms** / pid `2785`；Displayed MainActivity
+  +972ms、KhorPages plugin rebound/loaded、`dumpsys package` flags 无
+  DEBUGGABLE、无 FATAL。首次 ~24s 截图仍为 WebView 加载白帧，再 ~20s 后
+  截图 31（222,471 bytes）显示机器页：host-lab 6ms Direct、本机
+  SDK gphone16k x86_64 CPU0%/Memory47%/Disk48%、其他 simulator Down；
+  底栏无浏览器入口。
+- 结论：最终 AAB 被官方 bundletool 接受并生成可验签/对齐/实际安装运行的
+  universal APK；关闭“AAB 未安装”的该条边界。**仍未验证** Play 分发、
+  device-specific split APK 安装、生产签名；生成 APK 为 debug keystore
+  签名冒烟。
+- 清理：模拟器临时截图删除，`adb emu kill` 停止，`adb devices` 仅剩真机；
+  手机未改动，仍为最终 release-test arm64 pid9467。
+- 证据：`emulator/31-final-api37-aab-bundletool-universal-machines.png`、
+  `emulator/final-aab-bundletool-smoke.log`、
+  `verification-aab-bundletool.txt`。
