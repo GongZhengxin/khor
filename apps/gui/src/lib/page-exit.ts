@@ -49,6 +49,29 @@ export function pageExitOf(device: { id: string; name: string; me: boolean }): P
   return { deviceId: device.id, machine: device.name, direct: device.me };
 }
 
+export type PageTabRef = { id: string; device: string; url: string; title: string; view?: string | null };
+export type PageTabRetarget = { kind: "page" | "content"; id: string; deviceId: string; url: string; title: string; view?: string };
+
+/** The tabs a single-exit switch must move, and how. Page-kind rows all move;
+ * content-kind rows only where their view is a page. Rows already on the exit
+ * are left alone (a second goTab would touch their order/time for nothing). */
+export function planPageTabRetarget(
+  next: PageExit,
+  pageTabs: readonly PageTabRef[],
+  contentTabs: readonly PageTabRef[],
+): PageTabRetarget[] {
+  const plan: PageTabRetarget[] = [];
+  for (const t of pageTabs) {
+    if (t.device === next.deviceId) continue;
+    plan.push({ kind: "page", id: t.id, deviceId: next.deviceId, url: t.url, title: t.title, ...(t.view ? { view: t.view } : {}) });
+  }
+  for (const t of contentTabs) {
+    if (t.view !== "page" || t.device === next.deviceId) continue;
+    plan.push({ kind: "content", id: t.id, deviceId: next.deviceId, url: t.url, title: t.title, view: "page" });
+  }
+  return plan;
+}
+
 export class PageExitBroker {
   private state: PageExitSnapshot = { exit: null, epoch: 0, switching: false, error: null };
   private readonly listeners = new Set<() => void>();

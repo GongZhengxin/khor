@@ -48,3 +48,13 @@ export const pagesHere: boolean = (() => {
   const ios = /\b(?:iPhone|iPad|iPod)\b.*? OS (\d+)_/.exec(navigator.userAgent);
   return !androidApp && (ios === null || Number(ios[1]) >= 17);
 })();
+
+/** C1/C2 experiment gate: the Android single-exit broker is only allowed to
+ * drive pages when this is explicitly on. `pagesHere` stays false until the
+ * native-pages plugin and its isolation checks pass, so this flag alone never
+ * makes the app believe it can open a page. */
+export const singleExitPages: boolean = (() => {
+  const env = (import.meta as ImportMeta & { env?: { VITE_KHOR_ANDROID_PAGES?: string } }).env;
+  if (env?.VITE_KHOR_ANDROID_PAGES !== "1") return false;
+  return /\bAndroid\b/i.test(navigator.userAgent) && "__TAURI_INTERNALS__" in window;
+})();

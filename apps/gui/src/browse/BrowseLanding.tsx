@@ -63,6 +63,8 @@ import { onPageWord, openLink, openTab, pageDeck, pageGround, pageStep, recentVi
 import { revealHere } from "@/views/chat-files";
 import { lastPageMachine, PageField, reachable, rememberPageMachine } from "@/browse/PageField";
 import { nativeDeckHere, readDeck, seatControl, openDeckOverview } from "@/lib/native-deck";
+import { singleExitPages } from "@/lib/here";
+import { retargetPageTabs, switchPageExitFor, usePageExit } from "@/lib/page-exit-wiring";
 import { pageFail, type PageFail } from "@/browse/page-fail";
 import { pageDownload, type PageSaid } from "@/browse/page-download";
 import { Tabs } from "@/browse/Tabs";
@@ -203,6 +205,7 @@ export function BrowseLanding({
    */
   pane: PaneWidth | null;
 }) {
+  const exitState = usePageExit();
   /**
    * Whether the switcher's **screen** is up. Narrow only, and this time
    * that really is a fact about the face rather than a condition read
@@ -279,7 +282,50 @@ export function BrowseLanding({
   );
 
   const deviceOf = (id: string | null) => (id ? (devices.find((d) => d.id === id) ?? null) : null);
-  const machine = deviceOf(tabs.current.device);
+  // Desktop/iOS let each tab carry its own exit. On Android's process-wide
+  // proxy there is one exit for the whole face; the broker owns it and every
+  // tab follows it. While switching, no machine is offered, so no body opens
+  // on the outgoing proxy.
+  const machine = deviceOf(singleExitPages ? exitState.exit?.deviceId ?? null : tabs.current.device);
+
+  useEffect(() => {
+    if (!singleExitPages || !tabs.ready || exitState.switching) return;
+    if (exitState.exit) {
+      // A tab written by another process (CLI, another window) may still name
+      // an old device. Bring it to the settled exit before anyone opens it.
+      if (tabs.tabs.some((t) => t.device !== exitState.exit!.deviceId)) {
+        void retargetPageTabs(exitState.exit).catch(() => {});
+      }
+      return;
+    }
+    if (exitState.error) return;
+    const here = tabs.current.device ? deviceOf(tabs.current.device) : null;
+    const avail = reachable(devices);
+    const last = lastPageMachine();
+    const pick = (here && avail.some((d) => d.id === here.id) ? here : undefined)
+      ?? avail.find((d) => d.id === last)
+      ?? avail.find((d) => d.me)
+      ?? avail[0];
+    if (pick) void switchPageExitFor(pick).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabs.ready, tabs.tabs, tabs.current.device, devices, exitState.exit, exitState.switching, exitState.error]);
+
+  /** Choosing a machine. Desktop/iOS point this tab; the single-exit face
+   * first closes every page and retargets every persisted tab, and only then
+   * lets the caller point the current tab. A refused switch leaves the old
+   * tabs untouched. */
+  const chooseExit = async (d: DeviceRow, place: string, title = "") => {
+    if (!singleExitPages) {
+      tabs.goTo(d.id, place, title);
+      return;
+    }
+    try {
+      await switchPageExitFor(d);
+    } catch {
+      return;
+    }
+    tabs.goTo(d.id, place, title);
+  };
 
   // Page rows share the other lists' pin and delete actions. Deleting a
   // pinned page is one close request; the node updates the ledger atomically.
@@ -408,8 +454,8 @@ export function BrowseLanding({
       machine={machine}
       devices={devices}
       at={tabs.current.path}
-      onGo={(place, d) => tabs.goTo(d.id, place)}
-      onMachine={(d) => tabs.goTo(d.id, tabs.current.path, tabs.current.title)}
+      onGo={(place, d) => { void chooseExit(d, place); }}
+      onMachine={(d) => { void chooseExit(d, tabs.current.path, tabs.current.title); }}
       // A blank tab is somewhere to type an address (UX-45 §2).
       autoFocus={!tabs.current.path}
     />
@@ -543,7 +589,7 @@ export function BrowseLanding({
       with no machine takes it, once, if it is still reachable. */
   const defaulted = useRef<string | null>(null);
   useEffect(() => {
-    if (!narrow || !tabs.ready || tabs.current.device || defaulted.current === tabs.current.id) return;
+    if (singleExitPages || !narrow || !tabs.ready || tabs.current.device || defaulted.current === tabs.current.id) return;
     defaulted.current = tabs.current.id;
     const last = lastPageMachine();
     if (last && reachable(devices).some((d) => d.id === last)) tabs.goTo(last, "", "");
@@ -624,7 +670,7 @@ export function BrowseLanding({
   const [listSeat, setListSeat] = useState<HTMLElement | null>(null);
   const pickMachine = (d: DeviceRow) => {
     rememberPageMachine(d.id);
-    tabs.goTo(d.id, tabs.current.path, tabs.current.title);
+    void chooseExit(d, tabs.current.path, tabs.current.title);
   };
   const pillEditor = (
     <PageField
@@ -646,7 +692,7 @@ export function BrowseLanding({
       }
       onGo={(place, d) => {
         setEditing(false);
-        tabs.goTo(d.id, place);
+        void chooseExit(d, place);
       }}
       onMachine={pickMachine}
       listSeat={listSeat}

@@ -27,6 +27,23 @@ assert.deepEqual(m.pageExitOf({id: 'dev-a', name: 'alpha', me: false}), A);
 assert.deepEqual(m.pageExitOf({id: 'local', name: 'my-pad', me: true}), C, 'direct keeps the row name but is marked direct');
 assert.equal(m.samePageExit(A, {...A}), true);
 assert.equal(m.samePageExit(A, {...A, direct: true}), false);
+assert.deepEqual(
+  m.planPageTabRetarget(B, [
+    {id: 'p1', device: 'dev-a', url: 'https://a.test', title: 'A'},
+    {id: 'p2', device: 'dev-b', url: 'https://b.test', title: 'B'},
+    {id: 'p3', device: '', url: 'https://x.test', title: 'X'},
+  ], [
+    {id: 'c1', device: 'dev-a', url: 'https://c.test', title: 'C', view: 'page'},
+    {id: 'c2', device: 'dev-a', url: 'README.md', title: 'README', view: 'file'},
+    {id: 'c3', device: 'dev-b', url: 'https://d.test', title: 'D', view: 'page'},
+  ]),
+  [
+    {kind: 'page', id: 'p1', deviceId: 'dev-b', url: 'https://a.test', title: 'A'},
+    {kind: 'page', id: 'p3', deviceId: 'dev-b', url: 'https://x.test', title: 'X'},
+    {kind: 'content', id: 'c1', deviceId: 'dev-b', url: 'https://c.test', title: 'C', view: 'page'},
+  ],
+  'every page-kind tab and only view=page content tabs move; already-on-exit rows stay',
+);
 const calls = [];
 globalThis.__pageExitNative = {
   open: (tab, machine, url) => Promise.resolve({session: 's-'+tab, addr: 'http://127.0.0.1:1'}),
