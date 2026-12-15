@@ -162,6 +162,7 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
         mainWeb = null
         host = null
         val hadProxy = activeProxy != null || proxyBusy || pendingProxy != null
+        Log.i(TAG, "activity destroy: pages=${doomed.size} hadProxy=$hadProxy")
         proxyBusy = true
         pendingProxy = null
         activeProxy = null
@@ -189,6 +190,7 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
 
     override fun load(webView: WebView) {
         super.load(webView)
+        Log.i(TAG, "plugin loaded")
         mainWeb = webView
         host = webView.parent as? ViewGroup
     }
