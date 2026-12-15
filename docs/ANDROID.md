@@ -202,9 +202,10 @@ keystore 或密码。
   `open_page` 仍以 `page-needs-desktop` 拒绝；普通超链接交给系统浏览器；
   浏览器落点和机器卡「借网」不出现。需要经某台电脑的 `localhost` 打开的
   内网页，Android 首版不支持。
-  2026-12-15 的两轮一次性探针验证了：`ProxyController` 进程级代理 + 第二
+  2026-12-15 的三轮一次性探针验证了：`ProxyController` 进程级代理 + 第二
   WebView 可通过本地 HTTP 代理加载不可解析主机名；真实 `borrow_web`
   隧道也能把 `http://127.0.0.1.nip.io:18080/` 送到宿主机回环服务，同时
+  支持 HTTPS/CONNECT、302 重定向与 POST 表单，且
   Tauri 主 WebView 的 IPC 不受影响（见
   [ANDROID-EMULATOR.md](ANDROID-EMULATOR.md)「内嵌网页代理探针」与
   「真实 borrow 代理验证」）。关键注意：Chromium 对 `127.0.0.1` 目标

@@ -188,8 +188,19 @@ ANR 后 Khor 正常；这不是 Khor 的 ANR。模拟器 `-gpu auto` 配合修�
   `pages_probe_clear` 验证清除）。
 
 证据：`emulator/borrow-probe.log`、`emulator/borrow-http.log`、
-`emulator/borrow-site-index.html`。HTTPS/CONNECT、POST、重定向、
-WS/WSS、Cookie 隔离、几何/IME 等尚未验证。
+`emulator/borrow-site-index.html`。
+
+第三轮同形态探针又验证了：
+
+- `https://example.com/` 经 borrow 正常返回文档文本（CONNECT/TLS 成立）；
+- `http://127.0.0.1.nip.io:18080/redirect` 的 302 最终落在 `/final`，
+  页面文本 `BORROW_FINAL_OK`；
+- `/post` 的表单自动提交产生 `POST /submit body=probe=post-through-borrow`，
+  最终文本 `BORROW_POST_OK`；
+- 代理生效时主 Tauri WebView 的 IPC 仍成功，`clearProxyOverride` 正常。
+
+证据：`emulator/borrow-probe2.log`、`emulator/borrow2_server.py`。
+WS/WSS、Cookie 隔离、几何/IME、下载/上传、弹窗和 shim 注入尚未验证。
 
 ## 模拟器暴露并修掉的 Android 差异
 

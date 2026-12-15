@@ -135,8 +135,19 @@ Android 现在 `pagesHere=false`：`open_page` 拒绝，链接交给系统浏览
 `hold_loopback` 在本机转发，或调整 ProxyConfig 的 bypass 规则），不能假设
 代理会接管 `127.0.0.1`；`khor_gui_core::web::hold_loopback` 已有实现并
 被 iOS 使用，Android 可直接复用（它在本机绑定同端口并带 CONNECT 穿过
-借网代理）。仍未验证：HTTPS/CONNECT、POST、重定向、WS/WSS、
-Cookie/存储隔离、几何/IME/返回键、切换出口时重建、下载/上传与 shim 注入。
+借网代理）。
+
+**2026-12-15 第三轮验证（真实 borrow 上的 HTTPS/重定向/POST）**：
+API 37 / WebView 145 上，`pages_borrow_probe(machine=host-lab, ...)` 分别
+验证：`https://example.com/` 经 borrow 返回 example.com 文档文本
+（CONNECT/TLS 成立）；`http://127.0.0.1.nip.io:18080/redirect` 经
+302 到 `/final`，最终 URL 为 `/final`、文本 `BORROW_FINAL_OK`；
+`/post` 的表单自动提交产生 `POST /submit body=probe=post-through-borrow`，
+最终文本 `BORROW_POST_OK`。代理生效时主 WebView IPC 仍成功，
+`clearProxyOverride` 正常。证据：`artifacts/android/emulator/borrow-probe2.log`、
+`borrow2_server.py`。
+仍未验证：WS/WSS、Cookie/存储隔离、几何/IME/返回键、切换出口时重建、
+下载/上传、弹窗事件与 shim 注入。
 
 实现建议：独立 `native-pages` Tauri 插件（Kotlin WebView + Rust tab
 生命周期/borrow_web/代理租约），与 `native-files` 分工；几何、返回、
