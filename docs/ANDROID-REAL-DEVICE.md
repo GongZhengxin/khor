@@ -862,3 +862,58 @@
   callback 只有代码路径、未真机验证；其他 C3/C4（下载边界、HTTPS 权限/
   媒体、Tauri 隐藏 WebView、存储取舍、生产 keystore/Play/CI 与最终
   release artifacts 重建）仍未完成。
+
+### 追加：C4d 真实 multipart 上传与 POST 重开覆盖修复（23:12–23:17，实验 debug `9fe159c69`）
+
+- **先在 C4c 构建上实测并暴露 bug**（`96e8accd8` / `C64A7C08…`，
+  pid 27037）：Node `/upload` 页含
+  `<form method=post action=/submit enctype=multipart/form-data>`；
+  picker 选 `khor-upload.txt` 后页面 `CHOSEN:khor-upload.txt:14`；真实点
+  UPLOAD FILE。server 记录 `POST 1797347548569 /submit len203 ...
+  hasMarker true`。约 4s 后 CDP 外部目标 URL 已是 `/submit`，但文档
+  title/body 仍是旧表单（waiting）；稍后 server 收到多次 GET `/submit`
+  与 favicon，页面变成 GET 表单，POST 响应丢失。根因：原生导航由
+  `page:went` 更新前端 `tab.url`，BrowserPane `useEffect([...url...])`
+  再次调 `open_page(newUrl)`；Kotlin `record.url` 仍为最初 `/upload`，
+  `existing.url != /submit` → `loadUrl("/submit")` 发 GET，覆盖 POST
+  响应（同一机制也导致链接导航重复 GET）。
+- **修复 `9fe159c69`**（Kotlin only）：`record.url` 在 `onPageStarted`、
+  `doUpdateVisitedHistory`、`onPageFinished` 跟踪主框架实际 URL；前端
+  对 page-originated URL 重发 `open_page` 时 existing.url == url 且未
+  failed → 复用，不再 reload，POST/重定向/pushState 不重复。同时下载
+  worker 按每个 redirect hop 重新 `CookieManager.getCookie(current)`，
+  不再把原 URL cookie 发到跨主机重定向目标（cookie 修复仅代码审查，
+  未做跨主机重定向设备抓包）。Gradle-only BUILD SUCCESSFUL in 5s；实验
+  APK 495,102,751 bytes / SHA-256
+  `93D1C456485B24F2B27D045FD94B9DD56F7922AE317D9F885D5A8F5DE1FF7D01`，
+  v2 签名+zipalign 通过（未归档/非最终）；23:14:10 重装成功、ADB 监控
+  ON、数据保留；冷启动 537ms、pid `10123`、无 FATAL。
+- **修复后真机重测**：删旧 `/submit` tab；新建 tab host-lab 真实输入
+  `http://192.168.3.7:8765/upload`（title KHOR UPLOAD POST TEST，外部
+  目标 6E6AED）。点 input(400,625)→DocumentsUI（记住 Downloads）→点
+  `khor-upload.txt` 磁贴(300,1840)→回页面 `CHOSEN:khor-upload.txt:14`、
+  f.files 14B。清 logcat 后点 UPLOAD FILE(540,892)：server
+  `POST 1797347708679 /submit from 192.168.3.7 len203
+  type multipart/form-data boundary=... hasMarker true`（仅一次 POST）。
+  约 7s 后外部目标 `href http://192.168.3.7:8765/submit`、title
+  `KHOR_UPLOAD_POST_OK`、ready complete、body
+  `KHOR UPLOAD POST OK | LEN:203:HASMARKER:true`；tabs url `/submit`、
+  title `KHOR_UPLOAD_POST_OK`；主 DOM failed=null；page_state finished
+  view1/navigation7/revision9 requested_url `/upload` url `/submit`
+  exit host-lab proxied true error null；截图 59 显示
+  `KHOR UPLOAD POST OK` + `LEN:203:HASMARKER:true`。POST 后 server 的
+  GET `/submit`+favicon 与 `onWent` 的 page-icon fetch 一致，不是
+  WebView reload（POST 响应文档保持渲染）；无 FATAL。
+- **清理**：upload tab 经 UI 删除（浏览器空）；测试上传文件、临时截图
+  删除；PC upload server 停止；orphan borrow
+  `borrow/befabb0243b9b1e3` 手动 `close_web`+清 `khor.page.borrows`；
+  CDP forward 移除；ADB 监控 ON；font_scale 1.0；手机停实验 debug
+  `93D1C456…7D01`、pid 10123、空浏览器页。证据
+  `real-device/c4-upload-post.log`、59 截图；`c4-upload.log` 已注记后续
+  实际上传验证。
+- **边界/未测**：仅实验 debug；只上传 14B `text/plain` 单文件、单字段、
+  HTTP LAN 经 host-lab；无 cookie/auth、多文件、大文件/进度/取消、HTTPS
+  multipart、响应含 JS/表单；跨主机下载重定向 cookie 修复未设备验证；
+  POST 后 back/forward、reload、pushState/重定向的 URL 跟踪未逐项实测；
+  其他 C3/C4/Tauri/生产 keystore/Play/CI 与最终 release artifacts 重建
+  仍未完成。

@@ -188,6 +188,21 @@
   multipart 上传；多选/多 MIME/图库/云盘/相机 capture/后台 tab/picker 期间
   Activity 重建或销毁未测；无 persistable URI；其他 C3/C4/发布缺口与最终
   产物重建仍缺。
+- **阶段 C4d（第 31 轮，真实 multipart 上传 + 修复 POST 被重开 GET 覆盖）**：
+  在 C4c 构建上实测表单 multipart POST（14B text/plain，经 host-lab）：
+  server 收到 POST len203 hasMarker true，但前端 `page:went` 更新 URL 后
+  BrowserPane effect 重发 open_page；Kotlin record.url 仍是旧 `/upload`
+  → loadUrl(`/submit`) 发 GET，覆盖 POST 响应。修复 `9fe159c69`：
+  record.url 在 onPageStarted/doUpdateVisitedHistory/onPageFinished 跟踪
+  实际 URL，使同一原生导航 URL 的 open_page 复用不 reload；同时下载
+  cookie 改为每个重定向 hop 重新取（仅代码审查）。Gradle-only 5s；实验
+  debug `93D1C456…7D01`（pid 10123、冷启动537ms）。重测：POST 一次
+  len203 hasMarker true；7s 后目标 `/submit` title KHOR_UPLOAD_POST_OK
+  body `LEN:203:HASMARKER:true`，tabs 同步，page_state finished host-lab
+  proxied true error null（截图59）；POST 后 server GET `/submit` 来自
+  page-icon fetch，非 WebView reload。仅 HTTP LAN 单文件/单字段；无
+  cookie/auth、多文件、大文件/进度/取消、HTTPS、POST 后导航边界实测；
+  其他 C3/C4/Tauri/生产签名 CI 与最终产物重建仍缺。
   见 `ANDROID-NATIVE-PAGES-PLAN.md` 的“实施进展”。
 
 ## 阶段 A：真机验收与 P0 修复（立即，约 1–2 天）
