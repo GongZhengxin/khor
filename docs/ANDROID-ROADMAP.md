@@ -250,6 +250,15 @@
   无 FATAL；补齐最终 release 包“交互式输入→执行→输出”核心链路（第 35
   轮为只读附着）。输入经 adb 注入非人工软键盘/中文组字，仅一条 echo；
   其余迁移/发布缺口不变。
+- **AAB split 安装路径补齐（第 39 轮）**：bundletool 1.18.3 对最终
+  universal AAB 默认 split 模式 `build-apks` exit0（APKS 1,118,040,484
+  bytes，debug cert），`install-apks --device-id=emulator-5556
+  --adb=... --timeout-millis=180000` exit0；API37/16KB 模拟器 `pm path`
+  显示 4 个已安装 split（base、split_config.en、split_config.x86_64、
+  split_config.xxhdpi）；force-stop 冷启动 COLD 1171ms/pid3184、无 FATAL、
+  约 40s 后截图 32 机器页 host-lab 6ms Direct。仍非 Play 分发/生产签名，
+  真机 HarmonyOS split 安装未测；证据 `emulator/final-aab-split-smoke.log`、
+  `verification-aab-splits.txt`。
   见 `ANDROID-NATIVE-PAGES-PLAN.md` 的“实施进展”。
 
 ## 阶段 A：真机验收与 P0 修复（立即，约 1–2 天）

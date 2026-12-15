@@ -428,3 +428,35 @@ debug x64（`E00E1FEB...`）。最终统一重建后的 x64 release
 - 证据：`emulator/31-final-api37-aab-bundletool-universal-machines.png`、
   `emulator/final-aab-bundletool-smoke.log`、
   `verification-aab-bundletool.txt`。
+
+## 第 39 轮：最终 AAB → 官方 bundletool **device-specific split APK** 安装（2026-12-16）
+
+- 目的：补上第 37 轮遗留的 device-specific split 路径。用同一官方
+  **bundletool 1.18.3** 对最终 universal AAB（`276B2643…3A67`）执行默认
+  split 模式 `build-apks`（不加 `--mode=universal`，debug keystore 冒烟
+  签名，`--overwrite`）→ exit 0；输出 `final-aab-split.apks`
+  **1,118,040,484 bytes**，含 `toc.pb` + 大量 `splits/base-*.apk`
+  （ABI/密度/语言 splits，如 `base-arm64_v8a*.apk` 167,735,706 bytes）。
+- 安装：`bundletool install-apks --apks=... --device-id=emulator-5556
+  --adb=<adb> --timeout-millis=180000` → **exit 0**（首次误用
+  `--adb-path/--timeout` 被 bundletool 拒绝，查 `help install-apks` 后
+  改用正确 flags）。环境 `khor-api37-16k`（API37/Android17，x86_64，
+  `getconf PAGE_SIZE=16384`，headless port 5556，保留配对数据；安装前
+  为第 37 轮 universal APK）。
+- 安装后 `adb shell pm path io.github.colehank.khor` 返回 **4 个包**：
+  `base.apk`、`split_config.en.apk`、`split_config.x86_64.apk`、
+  `split_config.xxhdpi.apk`（无 arm64 split，确认按设备匹配选择）。
+- 启动：清 logcat，force-stop 后 `am start -W` Status ok / **COLD
+  1171ms** / pid `3184`；Displayed MainActivity +1s171ms；KhorPages
+  plugin rebound/loaded；无 FATAL；约 40s 后截图 32（222,595 bytes）
+  显示机器页：host-lab 6ms Direct、本机 CPU0%/Memory47%/Disk45%、
+  其他 simulator Down；底栏无浏览器入口。
+- 结论：最终 AAB 在官方 bundletool 默认 split 模式下生成 device-specific
+  APK set，并通过 `install-apks` 在 API37/16KB 模拟器实际安装为 base+
+  语言+ABI+密度 splits 并运行到机器页；关闭“split 路径未验证”的边界
+  （限定 bundletool/模拟器，仍非 Google Play 分发、非生产签名、真机
+  HarmonyOS split 安装未测）。
+- 清理：模拟器临时截图删除，`adb emu kill` 停止，`adb devices` 仅真机；
+  手机未改动，仍最终 release-test arm64 pid9467。证据
+  `emulator/32-final-api37-aab-split-install-machines.png`、
+  `emulator/final-aab-split-smoke.log`、`verification-aab-splits.txt`。

@@ -75,7 +75,7 @@ keystore 签名，`META-INF/ANDROIDD.SF/.RSA`，verify exit 0。release-test
 | debug x86_64 `B3840736…` | API37/16KB 模拟器 | 安装成功；force-stop 后 COLD 2574ms、pid2003、无 FATAL；约 20s UI 加载完成后机器页 host-lab 8ms Direct；截图 `emulator/26`。第 36 轮同包 CDP 发 `notify_finished`→HOME→通知栏真实点 Khor 通知→同 pid2857 回前台并恢复原机器页（截图 `emulator/29/30`） |
 | release-test x86_64 `D4BE29A6…` | API37/16KB 模拟器 | 安装成功；启动 pid5315、KhorPages loaded、无 FATAL；约 22s 后机器页 host-lab 11ms Direct；截图 `emulator/27` |
 | universal release APK `F7D0426D…` | API37/16KB 模拟器 | 安装成功；COLD 1242ms、Displayed +1s242ms、pid7146、无 FATAL；约 22s 后机器页 host-lab 5ms Direct；截图 `emulator/28` |
-| universal AAB `276B2643…` | bundletool 1.18.3 → API37/16KB 模拟器 | `jar tf` 双 ABI native libs、META-INF/ANDROIDD.*、`jarsigner -verify` exit0；第 37 轮官方 bundletool `build-apks --mode=universal`（debug keystore 签名）生成 universal APK 370,956,852 bytes `4866C063…3CCE`，v2 验签+16KB 对齐通过，`adb install -r` Success、COLD 972ms/pid2785、无 DEBUGGABLE、无 FATAL、机器页 host-lab 6ms；截图 `emulator/31` |
+| universal AAB `276B2643…` | bundletool 1.18.3 → API37/16KB 模拟器 | `jar tf` 双 ABI native libs、META-INF/ANDROIDD.*、`jarsigner -verify` exit0。第 37 轮：`build-apks --mode=universal`（debug cert）生成 universal APK 370,956,852 bytes `4866C063…3CCE`，v2+16KB 对齐通过，`adb install -r` Success、COLD 972ms/pid2785、无 DEBUGGABLE、无 FATAL、机器页 host-lab 6ms（截图 `emulator/31`）。第 39 轮：默认 split 模式生成 1,118,040,484 bytes APKs，`install-apks` exit0 安装 4 个 splits（base/en/x86_64/xxhdpi），COLD1171ms/pid3184、无 FATAL、机器页 host-lab 6ms（截图 `emulator/32`） |
 
 更早的详细模拟器/真机验收（终端/SAF/分享/通知/相机预览/相册 QR 等）
 属于旧哈希，不能直接当作最终包逐项通过；最终包本轮只覆盖安装启动与
@@ -111,7 +111,7 @@ keystore 签名，`META-INF/ANDROIDD.SF/.RSA`，verify exit 0。release-test
 |---|---|
 | 6 个最终产物哈希与 `artifacts/android/README.md` / `.sha256` | 第 32 轮生成后逐项比对一致 |
 | 5 个 APK `apksigner verify` / `zipalign -c -P 16 4` | 全部通过 |
-| AAB `jarsigner -verify` / META-INF/ANDROIDD.* / 双 ABI native libs | exit0 / 存在 / 存在；第 37 轮 bundletool 生成 APK 实际安装启动成功（见矩阵） |
+| AAB `jarsigner -verify` / META-INF/ANDROIDD.* / 双 ABI native libs | exit0 / 存在 / 存在；第 37 轮 bundletool universal APK 与第 39 轮 device-specific splits 均实际安装启动成功（见矩阵） |
 | `tsc --noEmit`、`check-page-exit.mjs`、`check-page-retention.mjs`（10/10） | 2026-12-16 最终复跑全部通过（`artifacts/android/final-checks.log`） |
 | `node scripts/check-mobile.mjs --static-only` | 2026-12-16 最终复跑通过：source contracts passed（同上日志） |
 | 旧最终产物归档 `previous-4f8902407/` | 17 个文件保留 |
@@ -146,9 +146,10 @@ keystore 签名，`META-INF/ANDROIDD.SF/.RSA`，verify exit 0。release-test
    启动失败；实际基线更接近 Android 12+。
 4. **正式分发**：无生产 keystore/正式 release 签名、无 Play/GitHub
    Release 上传；`.github/workflows/android.yml` 未在托管 runner 实际
-   运行；AAB 已通过官方 bundletool 1.18.3 的 universal APK 生成+模拟器
-   安装运行（第 37 轮），但 **Play 分发、device-specific split APK 路径
-   与生产签名仍未验证**；release-test 均为 debug cert。
+   运行；AAB 已通过官方 bundletool 1.18.3 的 universal APK（第 37 轮）
+   与 device-specific split APK（第 39 轮，install-apks 4 splits）生成+
+   模拟器安装运行；但 **Google Play 分发/Play 签名上传、真机 HarmonyOS
+   split 安装与生产签名仍未验证**；release-test 均为 debug cert。
 5. **其他**：手机本地 Khor Agent/MCP worker 当前禁用；`cargo test`/
    Windows 宿主回归未跑通（MSVC 链接器/环境错误），Android 目标构建与
    模拟器/真机执行是主要验证依据。
@@ -166,6 +167,8 @@ keystore 签名，`META-INF/ANDROIDD.SF/.RSA`，verify exit 0。release-test
 - `artifacts/android/emulator/final-notification-click.log`、`29–30` 截图
 - `artifacts/android/emulator/final-aab-bundletool-smoke.log`、`31` 截图、
   `artifacts/android/verification-aab-bundletool.txt`
+- `artifacts/android/emulator/final-aab-split-smoke.log`、`32` 截图、
+  `artifacts/android/verification-aab-splits.txt`
 - `artifacts/android/real-device/60–62` 截图、`c2-*`/`c3-*`/`c4-*` 日志与 28–59 截图
 - `artifacts/android/real-device/63–63a` 截图、`final-release-session-smoke.log`
 - `artifacts/android/real-device/64` 截图、`final-release-terminal-input.log`
