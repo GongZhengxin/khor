@@ -4,6 +4,8 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -176,8 +178,22 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
                 } catch (e: Exception) {
                     Log.w(TAG, "web storage cleanup issue", e)
                 }
-                val restore = "(function(){try{const o=$snapshot;localStorage.clear();for(const k of Object.keys(o)){if(typeof o[k]==='string')localStorage.setItem(k,o[k]);}}catch(e){}})()"
-                main.evaluateJavascript(restore) { _ -> finishStoragePurge(after) }
+                restoreMainPrefs(main, snapshot, 0, after)
+            }
+        }
+    }
+
+    /** deleteAllData can still be settling after it returns on this WebView;
+     * write the saved Khor prefs back immediately and again after short beats,
+     * and only then let the first page of the new exit open. */
+    private fun restoreMainPrefs(main: WebView, snapshot: String, attempt: Int, after: () -> Unit) {
+        val restore = "(function(){try{const o=$snapshot;localStorage.clear();let n=0;for(const k of Object.keys(o)){if(typeof o[k]==='string'){localStorage.setItem(k,o[k]);n++;}}return n+'/'+localStorage.length;}catch(e){return 'ERR:'+e;}})()"
+        main.evaluateJavascript(restore) { raw ->
+            Log.i(TAG, "storage restore attempt=$attempt snapshotLen=${snapshot.length} result=$raw")
+            if (attempt < 2) {
+                Handler(Looper.getMainLooper()).postDelayed({ restoreMainPrefs(main, snapshot, attempt + 1, after) }, if (attempt == 0) 250L else 600L)
+            } else {
+                finishStoragePurge(after)
             }
         }
     }
