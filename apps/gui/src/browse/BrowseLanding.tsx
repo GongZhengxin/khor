@@ -327,6 +327,28 @@ export function BrowseLanding({
     tabs.goTo(d.id, place, title);
   };
 
+  // Native pages may report title and went in either order within one frame.
+  // Each callback reads the other field from this optimistic route rather than
+  // from the last React render, so a late title cannot put the old path back.
+  const route = useRef({ id: tabs.current.id, path: tabs.current.path, title: tabs.current.title });
+  useEffect(() => {
+    route.current = { id: tabs.current.id, path: tabs.current.path, title: tabs.current.title };
+  }, [tabs.current.id, tabs.current.path, tabs.current.title]);
+  const routePlace = (place: string) => {
+    if (!machine) return;
+    const same = route.current.id === tabs.current.id;
+    const title = same ? route.current.title : tabs.current.title;
+    if (same) route.current.path = place;
+    tabs.goTo(machine.id, place, title);
+  };
+  const routeTitle = (title: string) => {
+    if (!machine) return;
+    const same = route.current.id === tabs.current.id;
+    const path = same ? route.current.path : tabs.current.path;
+    if (same) route.current.title = title;
+    tabs.goTo(machine.id, path, title);
+  };
+
   // Page rows share the other lists' pin and delete actions. Deleting a
   // pinned page is one close request; the node updates the ledger atomically.
   const menuOf = (t: BrowseTab): RowAction[] => {
@@ -724,8 +746,8 @@ export function BrowseLanding({
           // The title the tab already has rides along: the page names
           // itself on its own beat (`onTitle`), and a move that cleared it
           // would leave the row on its bare address until the next word.
-          onPlace={(place) => tabs.goTo(machine.id, place, tabs.current.title)}
-          onTitle={(title) => tabs.goTo(machine.id, tabs.current.path, title)}
+          onPlace={routePlace}
+          onTitle={routeTitle}
           onIcon={pageIcons.record}
           // What khor itself has out for this tab. Whether that is what
           // the row breathes on is `use-loading`'s call: in the app the
