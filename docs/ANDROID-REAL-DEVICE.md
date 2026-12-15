@@ -957,3 +957,24 @@
   Android 浏览器入口，C1–C4 只在实验 flag debug 包验证；Tauri 隐藏
   WebView、C3a 存储取舍、HTTPS 权限/媒体、下载/上传边界、多窗口缺失及
   实体相机实时扫码、长后台/锁屏、长断网、横屏终端、通知点击等旧缺口仍在。
+
+### 追加：第 35 轮最终 release-test arm64 会话/终端只读复验（2026-12-16）
+
+- 最终 `khor-android-release-test-arm64.apk`（`7F13CE0E…B17A`，pid 4827，
+  flags 无 DEBUGGABLE）已在第 32 轮通过安装/冷启动（COLD 227ms）与机器/
+  会话列表 smoke；本轮在真机补核心流程：
+  - 真实 adb 点底部“会话”(363,2242) → 显示会话列表（khor、
+    `powershell.exe (base)`、`powershell.exe HI`、lab-shell failed 等），
+    截图 `real-device/63a-final-release-arm64-sessions-list.png`，无 FATAL。
+  - 真实点现有安全会话 `powershell.exe / (base)` 行 (350,535) → 5s 后进入
+    已附着终端，显示真实 PowerShell scrollback（`git status`、
+    `KHOR_REAL_T1/T2`、`KHOR_RELEASE_T1`、`KHOR_RECONNECT_OK` 等）与底部
+    输入 pill `powershell.exe`；截图
+    `real-device/63-final-release-arm64-session-terminal.png`；logcat 无
+    FATAL。未向会话发送任何命令（只读附着）。
+  - 系统 BACK 返回会话列表；临时截图从手机删除；ADB 监控 ON；font_scale
+    1.0；手机保持最终 release-test arm64、pid 4827、前台会话列表。
+- 证据：`real-device/final-release-session-smoke.log`、截图 63/63a。
+- 边界：仅只读附着现有会话；最终包上的新命令输入/IME/长时输出未重新测，
+  其他旧核心流程仍只有较早 4f8902407 构建的详细验收；所有剩余平台/发布
+  缺口见 `ANDROID-ACCEPTANCE.md`。
