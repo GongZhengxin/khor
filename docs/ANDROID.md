@@ -352,7 +352,7 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
 - `x86_64` release 冒烟 APK（AGP 9.3 `optimization.enable=true`，R8 代码/
   资源优化；用 Android Debug keystore 签名，**不是生产 release 密钥**）：
   203,036,529 bytes；SHA-256
-  `7600097637BB9CB426846FD6D0E651F2C1A4940EE40AE6278723CF4779A18F97`；
+  `400BC0ECA460862F5D7E27E1F054729F046F0135B7CFB7F955BF8CDC59039B3C`；
   `apksigner verify` 与 16 KB `zipalign` 通过。R8 mapping 中
   `cloud.khor.files.KhorFilesPlugin` 保持原名；API 37/16 KB 上安装、冷启动、
   `KhorApplication` 环境、`tabs_open`、`notify_finished`（通知栏出现
@@ -367,17 +367,18 @@ NDK 29.0.14206865；模拟器 Android Emulator 37.3.10 + API 36
   `emulator/saf-copy-release-cancel.log`）。模拟器刚启动的 1–2 分钟内容易系统级 ANR/白屏，
   等稳定后重启 app 正常，不是 app 回归）。另构建了：
   - arm64 release 冒烟 APK：`185,784,173` bytes，SHA-256
-    `D3052576FE8B7D04B28F82D4CE3D27953226EF65D4EF03564DC5E4900D1362C3`；
+    `7D1A995A79014786E0D61DEE7AFD9F7AA31831D263ABA26EE5875DC165DF29E6`；
   - 双 ABI universal release APK（arm64-v8a + x86_64）：`370,645,172` bytes，
-    SHA-256 `386A5AB0A6616F05972DF038D71D71F80FEE7B5CA6048773B64F0B5DE93769AC`；
-  - 双 ABI universal AAB：`169,171,596` bytes，SHA-256
-    `E3B48AC38FE50AFAB3CFC58D16F7D418F037C60AA6F307B9B057706811118185`。
+    SHA-256 `69CAD1ABCD98D0B5505374397BC51CCB1248CD61B676630170B5286A5CD5B027`；
+  - 双 ABI universal AAB：`169,170,091` bytes，SHA-256
+    `AB19BB8E83148E571B0CF151F76FA5475B81AF4B58B2D7658F4C601E99817B86`。
   这些 release 产物都含 frontend assets、通过 `apksigner` 与 16 KB
   `zipalign`，但都用 Android **Debug keystore** 签名；生产 keystore、
   Play 分发和真实 arm64 运行仍未全部验证（2026-12-15 真机验收见
-  `ANDROID-REAL-DEVICE.md`）。最终一轮统一重建自 `3a107f8a2`
+  `ANDROID-REAL-DEVICE.md`）。最终一轮统一重建自 `4f8902407`
   （`f404fee0d` 的相机权限 guard + 系统分享 + SAF 复制进度/取消，
-  加上 Windows 路径在 POSIX 上取 basename 的修复）；旧的 x86_64-only
+  加上 Windows 路径在 POSIX 上取 basename 的修复，以及 AGP 9 R8 下
+  ML Kit 条码扫码 release 崩溃的修复）；旧的 x86_64-only
   AAB 冒烟已被 universal AAB 取代。
 - `file://` 终端链接：在 API 37 的 debug 与 release 包上打开
   `file:///data/user/0/io.github.colehank.khor/files/file-link-test.txt`

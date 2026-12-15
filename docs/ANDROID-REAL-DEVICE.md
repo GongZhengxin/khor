@@ -1,8 +1,9 @@
 # Android / HarmonyOS 真机验收记录
 
 > 2026-12-15 起记录真实设备测试。手机为 HUAWEI EBG-AN00（HarmonyOS 4.2.0）。
-> 当前状态：**debug arm64 已安装并冷启动，页面已渲染，已与 `host-lab`
-> 配对；尚未做功能验收，未修改系统设置。**
+> 当前状态（2026-12-15 晚）：debug + release arm64 第一轮真机验收通过；
+> 修复了 Windows 路径文件名问题与 **R8 release 扫码崩溃**；二维码从相册
+> 图片解码已通过，实体摄像头实时对码未测；详见下方第一/第二轮。
 
 ## 首次安装与配对（2026-12-15）
 
@@ -108,7 +109,7 @@
    或 Download 根目录（“无法使用此文件夹，为保护您的隐私，请选择其他
    文件夹”）；选择其子目录（如 `Download/khor-real-saf-small`）正常。
    这是系统行为，不是 Khor 缺陷；app 无需绕过。
-5. **未测**：真实二维码扫码（只验证了相机权限和实时预览）；SAF 低磁盘
+5. **未测**：实体摄像头对真实二维码的实时扫描（相册图片解码见第二轮，已通过）；SAF 低磁盘
    失败路径；通知点击回会话；锁屏后恢复；5/30 分钟长后台；断网时真正的
    离线状态/重连；多窗口/分屏；蓝牙键盘；`native-pages`（仍未产品化）。
 
@@ -197,3 +198,61 @@
 3. 真机专项：真实相机权限/扫码、中文 IME、横竖屏/挖孔、通知点击/拒绝、
    系统返回/后台挂起、SAF 复制进度/取消、系统分享、`file://`、飞行模式切网。
 4. release arm64（R8）同路径复验，并记录设备型号/系统/WebView/APK 哈希与日志。
+
+## 第二轮：R8 release 扫码崩溃修复与 QR 解码（2026-12-15 20:25–20:33）
+
+### 发现：R8 release 打开扫码即崩溃（debug 正常）
+
+- 复验 `3a107f8a2` 的 release arm64（`D3052576…`，R8）时，从
+  「机器 → 新建 → Khor 主机 → 加入网络」打开扫码页，相机预览刚启动，
+  应用 **进程崩溃并回到系统设置页**。Huawei `dropbox` 保存的完整栈见
+  `artifacts/android/real-device/r8-scanner-crash.log`：
+  `FATAL EXCEPTION: main`，`NullPointerException: Attempt to invoke
+  virtual method 'java.lang.Class java.lang.Object.getClass()' on a null
+  object reference`，栈在
+  `app.tauri.barcodescanner.BarcodeScannerPlugin.a(...):293`。
+  R8 mapping 对照（`r8-scanner-crash-mapping.txt`）：`eo1` =
+  `com.google.android.gms.internal.mlkit_vision_common.zzkx`，`po1` =
+  `...zzlf`，`yj` 为 Jackson `CollectorBase`（有 R8 内联）；根因在
+  ML Kit barcode scanning 的反射 keep 规则。
+- **根因**：项目使用 AGP `9.3.1`（Gradle 9.6.1），AGP 9 的
+  `android.r8.strictFullModeForKeepRules` 默认 `true`，与
+  `play-services-mlkit-barcode-scanning:18.1.0` 的 consumer keep 规则
+  不兼容（上游 googlesamples/mlkit #1001 / #1007）。debug 不跑 R8，
+  所以此前 debug 相机测试全部正常，只有 release 复验才暴露。
+- **修复（`4f8902407`）**：在
+  `apps/gui/src-tauri/gen/android/gradle.properties` 增加
+  `android.r8.strictFullModeForKeepRules=false`（保留旧 strict full mode
+  行为，带注释说明）；仅需 Gradle 重新打包，无需重编 Rust。
+- **修复后真机复验**：release arm64 新哈希
+  `7D1A995A79014786E0D61DEE7AFD9F7AA31831D263ABA26EE5875DC165DF29E6`
+  （185,784,173 bytes）覆盖安装成功（Debug keystore），冷启动 551 ms。
+  打开「Khor 主机 → 加入网络」后相机预览保持运行、进程不崩溃；
+  截图 `25-release-fixed-scanner-open.png`。
+
+### 真实 QR 解码（相册图片路径）
+
+- 本机 `host-lab` Web face 的「邀请机器」显示 444 字节 ticket 的二维码；
+  用 Edge 窗口截图裁剪并补白放大后 push 到手机
+  `/sdcard/Pictures/khor-invite-qr.png`（临时文件，测试后已删除）。
+- 手机端在修复后的 release 中点击「相册」（**必须用真实触摸**，CDP
+  合成 click 不会弹出系统文件选择器），系统文件选择器显示
+  `khor-invite-qr.png`，选中后应用用内置 `jsQR` 解码图片，显示
+  **“加入 host-lab 的网络？ 凭据已填入”**（`24-release-fixed-qr-decode-confirm.png`）。
+  因为手机已在 `host-lab` 网络里，没有再次按「加入网络」。
+- 结论：**二维码从相册图片解码、以及 R8 修复后的 release 扫码页均通过**；
+  **尚未验证**实体摄像头对准真实二维码的实时扫描（相机预览/权限已验证）。
+- 证据：`r8-scanner-crash.log`、`r8-scanner-crash-mapping.txt`、
+  `r8-scanner-fix.log`、`24-release-fixed-qr-decode-confirm.png`、
+  `25-release-fixed-scanner-open.png`。
+
+### 最终产物与清理（第二轮结束）
+
+- 全部 APK/AAB 已再次从 `4f8902407` 重建（仅 Gradle）：debug 两个 APK
+  哈希与上一轮相同；release x64/arm64/universal 采用新 R8 修复，哈希见
+  `artifacts/android/README.md`。真机实际复验的是 release arm64
+  `7D1A995A…`；release x64/universal 未单独重跑。
+- 第二次安装前再次临时关闭了开发者选项「监控 ADB 安装应用」，全部结束后
+  **已恢复为开启**（UI 树 checked=true）；手机测试截图、QR 图片、
+  `/sdcard/ui.xml` 已删除；手机停留在修复后的 release arm64，Khor 前台、
+  亮屏充电中。

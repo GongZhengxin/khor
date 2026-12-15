@@ -15,7 +15,11 @@
   均通过冷启动、`host-lab` 直连、会话同步、远程终端、SAF 目录复制与取消、
   分享/FileProvider 打开、通知、相机权限 guard/预览、百度中文 IME 组字；
   release（R8）无 FATAL/`_mcp_worker`。发现并修复 Windows 远程路径在
-  Android 上变成整个文件名的问题（`3a107f8a2`）。详见
+  Android 上变成整个文件名的问题（`3a107f8a2`）。随后第二轮真机复验
+  发现 **R8 release 打开扫码即崩溃**（ML Kit 与 AGP 9 strict full mode
+  不兼容），在 `4f8902407` 关闭该 strict 模式后修复；修复后 release
+  相机预览不再崩溃，且从系统相册选 QR 图片可解码出
+  “加入 host-lab 的网络？凭据已填入”。详见
   [ANDROID-REAL-DEVICE.md](ANDROID-REAL-DEVICE.md)。
 - **已验证的构建**：debug x86_64/arm64、release x86_64/arm64、双 ABI
   universal release APK 与 AAB；APK 通过 `apksigner` v2 与 16 KB
@@ -28,8 +32,9 @@
 ## 代码与产物
 
 - 分支：`feat/android-app`（未推送）
-- 最终功能代码：`3a107f8a2`（在 `f404fee0d` 的相机权限 guard + 系统分享 +
-  SAF 复制进度/取消之上，修复 Windows 远程路径在 POSIX 上取 basename）
+- 最终功能代码：`4f8902407`（在 `f404fee0d` 的相机权限 guard + 系统分享 +
+  SAF 复制进度/取消之上，修复 Windows 远程路径在 POSIX 上取 basename，
+  并修复 AGP 9 R8 下 ML Kit 条码扫码 release 崩溃）
 - 文档提交：见主仓库 `git log`；本页所在提交之后的演进以 `git log` 为准
 - 工作区：只保留用户原有的未跟踪笔记
   `docs/handoff/history/tauri_调查.txt`
@@ -38,19 +43,20 @@
 |---|---:|---|
 | `khor-android-debug-x86_64.apk` | 303,143,370 | `E30D08D7F22537AC374292BDCC0259053597E108A44D47A7EC1B556A9008D707` |
 | `khor-android-debug-arm64.apk` | 265,787,846 | `81FECD87B3096A9063377497BA09660358816FF1A01CC4274AAA0B0BF90320FB` |
-| `khor-android-release-test-x86_64.apk` | 203,036,529 | `7600097637BB9CB426846FD6D0E651F2C1A4940EE40AE6278723CF4779A18F97` |
-| `khor-android-release-test-arm64.apk` | 185,784,173 | `D3052576FE8B7D04B28F82D4CE3D27953226EF65D4EF03564DC5E4900D1362C3` |
-| `khor-android-release-test-universal.apk` | 370,645,172 | `386A5AB0A6616F05972DF038D71D71F80FEE7B5CA6048773B64F0B5DE93769AC` |
-| `khor-android-release-test-universal.aab` | 169,171,596 | `E3B48AC38FE50AFAB3CFC58D16F7D418F037C60AA6F307B9B057706811118185` |
+| `khor-android-release-test-x86_64.apk` | 203,036,529 | `400BC0ECA460862F5D7E27E1F054729F046F0135B7CFB7F955BF8CDC59039B3C` |
+| `khor-android-release-test-arm64.apk` | 185,784,173 | `7D1A995A79014786E0D61DEE7AFD9F7AA31831D263ABA26EE5875DC165DF29E6` |
+| `khor-android-release-test-universal.apk` | 370,645,172 | `69CAD1ABCD98D0B5505374397BC51CCB1248CD61B676630170B5286A5CD5B027` |
+| `khor-android-release-test-universal.aab` | 169,170,091 | `AB19BB8E83148E571B0CF151F76FA5475B81AF4B58B2D7658F4C601E99817B86` |
 
 所有产物在 `artifacts/android/`，含 `verification-*.txt`（aapt2 /
 apksigner / zipalign）与截图/日志证据。release 包全部使用 Android
 **Debug keystore** 签名，不是生产发布包。
 
-**验证边界**：真机实际复验的是 debug arm64 与 release arm64（即表中
-`81FECD87…` / `D3052576…`）；debug x64、release x64 与 universal
-APK/AAB 已从 `3a107f8a2` 重建并通过签名/16 KB 对齐，但本轮未在
-API 37 模拟器或真机重跑（先前 `f404fee0d` 的模拟器结果不属于这些新哈希）。
+**验证边界**：真机两轮实际复验的是 debug arm64 与最终 release arm64
+（表中 `81FECD87…` / `7D1A995A…`）；debug x64、release x64 与 universal
+APK/AAB 已从 `4f8902407` 重建并通过签名/16 KB 对齐，但本轮未在
+API 37 模拟器或真机重跑；旧 release arm64 `D3052576…` 的扫码崩溃是已修复
+的历史版本。先前 `f404fee0d` 的模拟器结果不属于这些新哈希。
 
 ## 最终审计（本轮实际执行的检查）
 
@@ -91,8 +97,8 @@ API 37 模拟器或真机重跑（先前 `f404fee0d` 的模拟器结果不属于
 2. **真实 arm64 设备**：2026-12-15 已接入 HUAWEI EBG-AN00（HarmonyOS
    4.2.0，Android 12 / API 31，华为 WebView 114.0.5.302），完成第一轮
    debug + release 真机验收与一个分享文件名修复，见
-   [ANDROID-REAL-DEVICE.md](ANDROID-REAL-DEVICE.md)。仍未完成：真实二维码
-   扫码（仅验证相机权限与实时预览）、锁屏恢复、5/30 分钟长后台、断网时
+   [ANDROID-REAL-DEVICE.md](ANDROID-REAL-DEVICE.md)。仍未完成：实体摄像头
+   对真实二维码的实时扫描（相册 QR 图片解码已通过）、锁屏恢复、5/30 分钟长后台、断网时
    真实离线/重连、横屏下终端重载/状态保持（见真机记录）；正式发布前还需
    用最终修复版本重跑相应真机用例。
 3. **旧系统/旧 WebView**：API 29 stock WebView 74 只能显示「更新
