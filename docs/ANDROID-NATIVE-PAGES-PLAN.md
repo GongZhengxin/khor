@@ -5,6 +5,26 @@
 > 724181514 的代码侦察，把 C1/C2/C3 拆成能落地的第一片。探针结论和
 > 接口细节见 `ANDROID-NEXT.md`、`ANDROID-ROADMAP.md`。
 
+## 实施进展
+
+- **C1a（已完成，仅核心/测试；尚未接 UI，`pagesHere` 仍 false）**：
+  - 新增 `src/lib/page-exit.ts`：`PageExit`/`PageExitSnapshot`/
+    `PageExitBroker`（串行 switch、epoch 递增并在切换开始即失效旧出口、
+    `allows(epoch,exit)`、同出口 no-op、失败置 `exit=null`/`error`）与
+    `pageExitOf(device)`、`samePageExit`。
+  - `src/views/held.ts`：`RetentionOwners.clear()`；`dropSession` 去重并保留
+    in-flight promise；新增 `livePages()`、`closeAllPages()`（清空 page
+    owner、等待每个 close；close 失败 rethrow）与 `dropAllBorrows()`（清空
+    borrow owner/open、等待去重后的 drop 全部 settle）。
+  - 新增 `scripts/check-page-exit.mjs`（`npm run page-exit`，已加入
+    `test:unit`）：6 组回归覆盖映射、发布/no-op、epoch 失效、close→drop→
+    retarget 串行与非重叠、close 失败阻断 drop/retarget、retarget 失败不再
+    允许旧出口、真实 held ledger 通过 broker 的整合。
+  - 验证：`node scripts/check-page-exit.mjs` 通过；`check-page-retention.mjs`
+    10/10；`tsc --noEmit` 通过；`check-mobile.mjs --static-only` 通过。
+  - 未做：把 broker 接入 `BrowserPane`/`PageField`/`BrowseLanding`/`App`/
+    `SessionContent`；未新增 React hook/feature flag；产物未重建。
+
 ## 关键约束（先记住）
 
 1. AndroidX `ProxyController` 的 proxy 是**进程级**的，不能按 WebView 隔离；

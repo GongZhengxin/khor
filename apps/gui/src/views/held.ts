@@ -45,6 +45,12 @@ class RetentionOwners {
   wanted(): Set<string> {
     return new Set([...this.collections.values()].flat());
   }
+
+  /** Forget every owner's answer; used only by the Android single-exit broker. */
+  clear(): void {
+    this.collections.clear();
+    this.published.clear();
+  }
 }
 
 const borrowOwners = new RetentionOwners();
@@ -52,7 +58,19 @@ const pageOwners = new RetentionOwners();
 
 /** device id → the borrow session opened for it. */
 const open = new Map<string, string>();
-const dropping = new Set<string>();
+const dropping = new Map<string, Promise<void>>();
+
+function dropSession(session: string): Promise<void> {
+  const before = dropping.get(session);
+  if (before) return before;
+  const promise: Promise<void> = dropWebBorrow(session).then(() => undefined, () => {
+    /* nothing holds it but the serve's own process; see releaseBorrows */
+  }).finally(() => {
+    if (dropping.get(session) === promise) dropping.delete(session);
+  });
+  dropping.set(session, promise);
+  return promise;
+}
 
 /**
  * Remembers the borrow a page was opened through.
@@ -96,12 +114,22 @@ function sweepBorrows(): void {
   for (const [device, session] of [...open]) {
     if (wanted.has(device)) continue;
     open.delete(device);
-    if (dropping.has(session)) continue;
-    dropping.add(session);
-    void dropWebBorrow(session).catch(() => {
-      /* nothing holds it but the serve's own process; see above */
-    }).finally(() => { dropping.delete(session); });
+    void dropSession(session);
   }
+}
+
+/**
+ * Android's single-exit switch: give back every borrow, whoever still names
+ * it. The ordinary ledger keeps one borrow per owner union; a process-wide
+ * proxy cannot honour "another screen still wants the old machine", so this
+ * clears the whole ledger and waits for the drop calls to settle. A failed
+ * drop is forgotten on purpose, the same rule `releaseBorrows` follows.
+ */
+export async function dropAllBorrows(): Promise<void> {
+  const sessions = [...new Set([...open.values(), ...dropping.keys()])];
+  borrowOwners.clear();
+  open.clear();
+  await Promise.allSettled(sessions.map(dropSession));
 }
 
 /**
@@ -173,6 +201,25 @@ export function releasePages(keep: readonly string[], owner = "page"): void {
   sweepPages();
 }
 
+/** The tab ids currently holding a live native page, most recent last. */
+export function livePages(): string[] {
+  return [...pages];
+}
+
+/**
+ * Android's single-exit switch: close every live page, whoever owns it, and
+ * resolve only after each native close has settled. A rejected close is
+ * rethrown: the proxy must not be changed under a page whose close failed.
+ */
+export async function closeAllPages(): Promise<void> {
+  const doomed = [...new Set([...pages, ...pageOwners.wanted()])];
+  pageOwners.clear();
+  pages.length = 0;
+  const results = await Promise.allSettled(doomed.map((tab) => closeNativePage(tab)));
+  const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+  if (failed) throw failed.reason;
+}
+
 function sweepPages(): void {
   const wanted = pageOwners.wanted();
   // **Two reasons a page goes, and the order matters.** First the tabs
@@ -191,4 +238,3 @@ function sweepPages(): void {
     });
   }
 }
-
