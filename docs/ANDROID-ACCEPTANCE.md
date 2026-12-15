@@ -77,6 +77,9 @@ apksigner / zipalign）与截图/日志证据。release 包全部使用 Android
 2. **真实 arm64 设备**：arm64 debug/release 只有构建、签名、16 KB 对齐
    证据；x86_64 模拟器 ARM 翻译层曾只起 UI，resident 报
    `serve did not start: Read-only file system`。
+   2026-12-15 已接入一台 HUAWEI EBG-AN00（HarmonyOS 4.2.0，Android 12 /
+   API 31，华为 WebView 114.0.5.302）并完成只读探测，见
+   [ANDROID-REAL-DEVICE.md](ANDROID-REAL-DEVICE.md)；尚未安装/配对/验收。
 3. **旧系统/旧 WebView**：API 29 stock WebView 74 只能显示「更新
    Android System WebView」提示页（Tailwind 4 CSS 不支持），且当前
    WebView 145 的 `minSdkVersion=32` 装不进 Android 10；实际基线更接近
