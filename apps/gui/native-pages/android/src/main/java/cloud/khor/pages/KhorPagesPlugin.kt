@@ -72,6 +72,7 @@ private class PageRecord(
     var url: String,
 ) {
     var visible: Boolean = false
+    var failed: Boolean = false
     var reportedUrl: String = ""
     var reportedTitle: String = ""
     var reportedSteps: String = ""
@@ -234,7 +235,10 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-                if (records[tab]?.view !== view) return
+                val record = records[tab]
+                if (record?.view !== view) return
+                record.failed = false
+                if (record.visible) view.visibility = View.VISIBLE
                 nativePageEvent(tab, "begin", url ?: "")
             }
 
@@ -244,7 +248,12 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (!request.isForMainFrame || records[tab]?.view !== view) return
+                val record = records[tab]
+                if (!request.isForMainFrame || record?.view !== view) return
+                // Chromium's built-in error document is not khor's failure UI.
+                // Hide only the native overlay; the DOM failure deck/retry stays.
+                record.failed = true
+                if (record.visible) view.visibility = View.INVISIBLE
                 val payload = JSONObject()
                     .put("url", request.url.toString())
                     .put("code", error.errorCode)
@@ -316,8 +325,9 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
                     return
                 }
                 place(existing, args.x, args.y, args.w, args.h)
-                if (existing.url != url) {
+                if (existing.url != url || existing.failed) {
                     existing.url = url
+                    existing.failed = false
                     existing.reportedUrl = ""
                     existing.reportedTitle = ""
                     existing.view.loadUrl(url)
@@ -426,9 +436,11 @@ class KhorPagesPlugin(private val activity: Activity) : Plugin(activity) {
             try {
                 records[args.tab]?.let {
                     it.visible = true
-                    it.view.visibility = View.VISIBLE
-                    it.view.bringToFront()
-                    it.view.requestFocus()
+                    if (!it.failed) {
+                        it.view.visibility = View.VISIBLE
+                        it.view.bringToFront()
+                        it.view.requestFocus()
+                    }
                 }
                 invoke.resolve(JSObject())
             } catch (e: Exception) {
