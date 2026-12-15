@@ -108,8 +108,8 @@ keystore 签名，`META-INF/ANDROIDD.SF/.RSA`，verify exit 0。release-test
 | 6 个最终产物哈希与 `artifacts/android/README.md` / `.sha256` | 第 32 轮生成后逐项比对一致 |
 | 5 个 APK `apksigner verify` / `zipalign -c -P 16 4` | 全部通过 |
 | AAB `jarsigner -verify` / META-INF/ANDROIDD.* / 双 ABI native libs | exit0 / 存在 / 存在 |
-| `tsc --noEmit`、`check-page-exit.mjs`、`check-page-retention.mjs`（10/10） | 在 C3–C4 相关改动后通过（见各轮记录） |
-| `mobile:static` | 较早轮次通过；最终重建轮未重新运行 |
+| `tsc --noEmit`、`check-page-exit.mjs`、`check-page-retention.mjs`（10/10） | 2026-12-16 最终复跑全部通过（`artifacts/android/final-checks.log`） |
+| `node scripts/check-mobile.mjs --static-only` | 2026-12-16 最终复跑通过：source contracts passed（同上日志） |
 | 旧最终产物归档 `previous-4f8902407/` | 17 个文件保留 |
 | 模拟器 | API37/16KB 已停止；`adb devices` 只剩真机 |
 | 真机现态 | 最终 release-test arm64，pid4827，前台机器页；ADB 安装监控 ON、font_scale 1.0；测试截图/ui.xml 清理 |
