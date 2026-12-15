@@ -1685,10 +1685,13 @@ export const pullTemp = (machine: string, path: string) => call<string>("pull_te
 export type { FileHandoff } from "./gen/bindings/FileHandoff";
 import type { FileHandoff } from "./gen/bindings/FileHandoff";
 export const fileHandoffSupported = () => inApp ? call<boolean>("file_handoff_supported") : Promise.resolve(false);
+/** Android's Sharesheet is a separate act from "open with" and "save as". */
+export const fileHandoffShareSupported = () => inApp ? call<boolean>("file_handoff_share_supported") : Promise.resolve(false);
 export const fileHandoffStart = (id:string,machine:string,path:string) => call<FileHandoff>("file_handoff_start",{id,machine,path});
 export const fileHandoffState = (id:string) => call<FileHandoff>("file_handoff_state",{id});
 export const fileHandoffCancel = (id:string) => call<null>("file_handoff_cancel",{id});
 export const fileHandoffOpen = (id:string) => call<boolean>("file_handoff_open",{id});
+export const fileHandoffShare = (id:string) => call<boolean>("file_handoff_share",{id});
 export const fileExportBegin=(id:string,name:string)=>call<null>("file_export_begin",{id,name});
 export const fileExportAppend=(id:string,offset:number,data:string)=>call<null>("file_export_append",{id,offset,data});
 export const fileExportFinish=(id:string,total:number)=>call<null>("file_export_finish",{id,total});

@@ -1386,6 +1386,34 @@ fn file_handoff_supported() -> bool {
     ))
 }
 #[tauri::command]
+fn file_handoff_share_supported() -> bool {
+    cfg!(target_os = "android")
+}
+#[tauri::command]
+async fn file_handoff_share(
+    app: tauri::AppHandle,
+    webview: tauri::Webview,
+    id: String,
+) -> Result<bool, String> {
+    if webview.label() != "main" {
+        return Err("file sharing is only available in the app".into());
+    }
+    let file = khor_gui_core::file_handoff::acquire_ready(&Node::root_from_env(), &id)?;
+    #[cfg(target_os = "android")]
+    {
+        // The Sharesheet is a real trip out of Khor (the chosen app may take
+        // over the screen), so it is not wrapped in AndroidSystemUiGuard:
+        // the resident suspends while it is up and resumes on return.
+        tauri_plugin_khor_files::share(&app, file.path()).await?;
+        Ok(true)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, file);
+        Err("System share is only available on Android".into())
+    }
+}
+#[tauri::command]
 async fn file_handoff_open(
     app: tauri::AppHandle,
     webview: tauri::Webview,
@@ -6488,6 +6516,8 @@ pub fn run() {
             file_handoff_state,
             file_handoff_cancel,
             file_handoff_supported,
+            file_handoff_share_supported,
+            file_handoff_share,
             file_handoff_open,
             file_preview_supported,
             file_preview_open,

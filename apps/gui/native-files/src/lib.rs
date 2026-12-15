@@ -75,6 +75,24 @@ pub async fn pick_folders<R: tauri::Runtime>(
     Ok(PickedFolders { paths, batches })
 }
 
+/// Hands an app-owned cache file to Android's Sharesheet.
+#[cfg(target_os = "android")]
+pub async fn share<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    path: &std::path::Path,
+) -> Result<(), String> {
+    use tauri::Manager;
+    app.state::<Files<R>>()
+        .0
+        .run_mobile_plugin_async::<serde_json::Value>(
+            "share",
+            serde_json::json!({ "path": path.to_string_lossy() }),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(target_os = "android")]
 pub async fn open_url<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,

@@ -124,7 +124,7 @@ export function checkMobileSources(gui) {
     // Answers the build knows, or plain memory.
     "console_catalog", // static command descriptors; no node/network work
     "merge_text", "trash_here", "pdf_here", "scanner_here", "scan_ui_begin", "scan_ui_end", "traffic_room", "menu_rows",
-    "reveal_here", "file_handoff_supported", "file_preview_supported",
+    "reveal_here", "file_handoff_supported", "file_handoff_share_supported", "file_preview_supported",
     // The system's: windows, menus, the theme, a link handed to the OS.
     "set_window_theme", "set_window_appearance", "window_appearance_support", "menu_state", "open_link", "size_menu", "menu_pick", "menu_input",
     "hide_menu", "widen", "unwiden", "move_page", "hide_page", "show_page", "close_page",

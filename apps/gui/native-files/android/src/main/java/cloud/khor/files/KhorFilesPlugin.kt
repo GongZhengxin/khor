@@ -185,6 +185,44 @@ class KhorFilesPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     /**
+     * Hands an app-owned original to Android's Sharesheet without giving the
+     * receiving app a path into khor's cache. ACTION_SEND + the FileProvider
+     * URI (plus ClipData and the read grant) is the same contract as "open
+     * with", kept as a separate action: share only sends, open chooses a
+     * viewer, Save As writes a copy through the document creator.
+     */
+    @Command
+    fun share(invoke: Invoke) {
+        val args = invoke.parseArgs(OpenArgs::class.java)
+        activity.runOnUiThread {
+            try {
+                val file = File(args.path).canonicalFile
+                val roots = listOf(activity.cacheDir.canonicalFile, activity.filesDir.canonicalFile)
+                if (!file.isFile || roots.none { file.path.startsWith(it.path + File.separator) }) {
+                    invoke.reject("File is outside the app cache")
+                    return@runOnUiThread
+                }
+                val uri = FileProvider.getUriForFile(activity, activity.packageName + ".khor.files", file)
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = mimeFor(file.name)
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    clipData = ClipData.newUri(activity.contentResolver, file.name, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val chooser = Intent.createChooser(send, null).apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                activity.startActivity(chooser)
+                invoke.resolve(JSObject())
+            } catch (e: ActivityNotFoundException) {
+                invoke.reject("No app can receive this file")
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: "File sharing failed")
+            }
+        }
+    }
+
+    /**
      * "Save a copy" for exports and downloads. The system document creator
      * chooses the destination; khor only writes the bytes of an app-owned
      * cache file into the returned URI. ACTION_CREATE_DOCUMENT is the right
