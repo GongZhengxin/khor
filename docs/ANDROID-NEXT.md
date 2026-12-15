@@ -1,5 +1,12 @@
 # Android 下一阶段计划
 
+> **2026-12-16 状态更新**：原计划的 C1–C4 功能已在实验 flag debug 包实现
+> 并做真机验证（详见 [ANDROID-NATIVE-PAGES-PLAN.md](ANDROID-NATIVE-PAGES-PLAN.md)
+> 与 [ANDROID-ROADMAP.md](ANDROID-ROADMAP.md)），但最终默认构建仍
+> `pagesHere=false`、不开放 Android 浏览器。最终产物重建/模拟器/真机
+> smoke 与当前阻塞见 [ANDROID-ACCEPTANCE.md](ANDROID-ACCEPTANCE.md)；
+> 本文下方保留最初的优先级分析。
+
 > 实机到位后的阶段划分、出口标准和并行顺序见
 > [ANDROID-ROADMAP.md](ANDROID-ROADMAP.md)。
 > 基于当前代码的 C1/C2/C3 具体实现设计见

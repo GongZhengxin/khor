@@ -1,115 +1,157 @@
-# Android 最终验收摘要（2026-12-15）
+# Android 最终验收摘要（2026-12-16 更新）
 
-> 本页是交付与审计索引，**不是“完整迁移已完成”的声明**。模拟器基线与
-> 真机第一轮核心验收已通过；内嵌网页/借网、旧系统矩阵、正式分发与真机
-> 长时/边界项仍缺，详见末节。
+> 本页是交付与审计索引，**不是“完整迁移已完成”的声明**。核心应用与
+> 最终默认构建已在模拟器/真机通过安装启动 smoke；Android 原生网页
+> （C1–C4）只在实验 flag debug 包验证，最终构建未开放；真机长时/边界项
+> 与正式分发仍缺，详见末节。
 
-## 结论
+## 当前结论
 
-- **已验证**：API 37 / 16 KB 页大小的 x86_64 模拟器上，debug 与 release
-  （R8，Debug keystore）均可安装、冷启动并走通主界面、`host-lab` 配对
-  Direct、远程终端、SAF 选择与复制/取消、`file://` FileProvider 打开、
-  系统浏览器、系统分享、通知、相机权限弹窗生命周期、系统返回与键盘安全区。
-- **真实设备第一轮（2026-12-15）**：HUAWEI EBG-AN00（HarmonyOS 4.2.0 /
-  Android 12 API31 / 华为 WebView 114）debug arm64 与 release arm64
-  均通过冷启动、`host-lab` 直连、会话同步、远程终端、SAF 目录复制与取消、
-  分享/FileProvider 打开、通知、相机权限 guard/预览、百度中文 IME 组字；
-  release（R8）无 FATAL/`_mcp_worker`。发现并修复 Windows 远程路径在
-  Android 上变成整个文件名的问题（`3a107f8a2`）。随后第二轮真机复验
-  发现 **R8 release 打开扫码即崩溃**（ML Kit 与 AGP 9 strict full mode
-  不兼容），在 `4f8902407` 关闭该 strict 模式后修复；修复后 release
-  相机预览不再崩溃，且从系统相册选 QR 图片可解码出
-  “加入 host-lab 的网络？凭据已填入”。详见
-  [ANDROID-REAL-DEVICE.md](ANDROID-REAL-DEVICE.md)。
-- **已验证的构建**：debug x86_64/arm64、release x86_64/arm64、双 ABI
-  universal release APK 与 AAB；APK 通过 `apksigner` v2 与 16 KB
-  `zipalign`。
-- **未达成“完整迁移/真机可用”**：内嵌网页/借网尚未产品化
-（`pagesHere=false`，只有三轮一次性架构探针）；API 24–29 旧系统矩阵
-未覆盖；没有生产 release keystore、Play 分发、实际运行过的托管 CI；
-也没有手机本地 Khor Agent/MCP worker。
+- **最终产物已重建（第 32 轮）**：6 个 APK/AAB 从 main HEAD
+  `218ae7137`（功能代码 `9fe159c69`）以**默认 flag OFF**构建，取代旧的
+  `4f8902407` 产物；旧产物归档到
+  `artifacts/android/previous-4f8902407/`。构建及验证记录：
+  `artifacts/android/final-rebuild.log`、`verification-*.txt` 与
+  `artifacts/android/emulator/final-artifact-smoke.log`。
+- **最终产物实际运行复验**：真机 HUAWEI EBG-AN00（HarmonyOS 4.2.0 /
+  Android 12 API31）安装最终 debug arm64 与 release-test arm64；API 37 /
+  16 KB 页 `khor-api37-16k` 模拟器安装最终 debug x86_64、release-test
+  x86_64 与 universal release APK。全部启动到机器/会话页，无 FATAL；
+  详见下方验证矩阵。
+- **核心应用历史验收**（较早 `4f8902407` 包，代码大多沿用）：模拟器
+  API 36/37、真机 debug/release 通过配对与 `host-lab` Direct、会话同步、
+  远程终端、SAF 目录/文件/复制进度取消、FileProvider、系统分享、通知
+  允许/拒绝、相机权限 guard/预览、百度中文 IME、系统返回/安全区等；
+  真机还完成 5m15s 后台存活与真实离线→恢复重连。这些详细项**未在最终
+  新哈希上逐项重跑**；最终包本轮只做安装启动/会话/机器页 smoke。
+- **Android 原生网页能力（C1–C4）**：已实现单出口 broker、独立原生
+  WebView 插件、loading/failure/retry 与中文错误、系统返回、非 loopback
+  与 HTTPS 借网、IME（顶部字段）、跨出口清存储、Activity 重建重绑、
+  进程死亡后 borrow 恢复、自动生成下载到 Downloads、JS 对话框/
+  same-tab 弹窗、系统文件选择器与真实 multipart 上传、POST 重导航修复。
+  全部在 `VITE_KHOR_ANDROID_PAGES=1` 的**实验 debug 包**真机验证；
+  默认/最终构建 `singleExitPages`/`pagesHere=false`，Android **不提供
+  浏览器入口**，C1–C4 未产品化启用。
+- **未达成“完整迁移/真机可用”**：Android 浏览器面未进入最终构建，且有
+  Tauri 旧隐藏 WebView 残留、C3a 存储清库取舍、HTTPS 权限/媒体、下载/
+  上传边界、多窗口缺失等；旧系统矩阵、真机长时/边界项、生产签名/
+  Play/托管 CI 仍未完成。
 
 ## 代码与产物
 
 - 分支：`feat/android-app`（未推送）
-- 最终功能代码：`4f8902407`（在 `f404fee0d` 的相机权限 guard + 系统分享 +
-  SAF 复制进度/取消之上，修复 Windows 远程路径在 POSIX 上取 basename，
-  并修复 AGP 9 R8 下 ML Kit 条码扫码 release 崩溃）
-- 文档提交：见主仓库 `git log`；本页所在提交之后的演进以 `git log` 为准
+- 最终功能代码：`9fe159c69`（在 `4f8902407` 的相机权限 guard、分享、
+  SAF 进度/取消、R8 扫码修复之上，纳入 C1a–c、C2、C3a–c、C4a–d）
+- 文档 HEAD：`15844f3aa`（本页文件更新后以 `git log` 最新为准）
 - 工作区：只保留用户原有的未跟踪笔记
   `docs/handoff/history/tauri_调查.txt`
 
-| 产物 | 大小 | SHA-256 |
+| 产物 | 大小 (bytes) | SHA-256 |
 |---|---:|---|
-| `khor-android-debug-x86_64.apk` | 303,143,370 | `E30D08D7F22537AC374292BDCC0259053597E108A44D47A7EC1B556A9008D707` |
-| `khor-android-debug-arm64.apk` | 265,787,846 | `81FECD87B3096A9063377497BA09660358816FF1A01CC4274AAA0B0BF90320FB` |
-| `khor-android-release-test-x86_64.apk` | 203,036,529 | `400BC0ECA460862F5D7E27E1F054729F046F0135B7CFB7F955BF8CDC59039B3C` |
-| `khor-android-release-test-arm64.apk` | 185,784,173 | `7D1A995A79014786E0D61DEE7AFD9F7AA31831D263ABA26EE5875DC165DF29E6` |
-| `khor-android-release-test-universal.apk` | 370,645,172 | `69CAD1ABCD98D0B5505374397BC51CCB1248CD61B676630170B5286A5CD5B027` |
-| `khor-android-release-test-universal.aab` | 169,170,091 | `AB19BB8E83148E571B0CF151F76FA5475B81AF4B58B2D7658F4C601E99817B86` |
+| `khor-android-debug-x86_64.apk` | 303,454,725 | `B38407363A6293B133F30D98874F58FA63A74AA6E6FBB28FF3BB3BFCD3634554` |
+| `khor-android-debug-arm64.apk` | 266,050,049 | `D75C137DD6B86DE965D92D259F186FDC04ED315CC00EA028E7914067B1E87ED4` |
+| `khor-android-release-test-x86_64.apk` | 203,277,488 | `D4BE29A685F9D9747BCF3C6DDC34132468FAD642F273918D5E510EC172B36C53` |
+| `khor-android-release-test-arm64.apk` | 186,008,764 | `7F13CE0EBBBA967D7E7C74425F9AD7FBDDAD4458FAE2FCCE77D5ECF3C3E8B17A` |
+| `khor-android-release-test-universal.apk` | 371,000,819 | `F7D0426D9ABDCEDAC4BE69CF3E690617E44C2A2C7FC102B9279B03D374933AC7` |
+| `khor-android-release-test-universal.aab` | 169,370,676 | `276B264373E89489A3DE54B4AA6DD6038BD0FB414414717E3F0101E93CC23A67` |
 
-所有产物在 `artifacts/android/`，含 `verification-*.txt`（aapt2 /
-apksigner / zipalign）与截图/日志证据。release 包全部使用 Android
-**Debug keystore** 签名，不是生产发布包。
+所有产物在 `artifacts/android/`，含 `verification-*.txt` 与 `.sha256`。
+全部 `versionCode 2000 / versionName 0.2.0 / minSdk24 / targetSdk37`；每个
+APK 通过 `apksigner` v2 与 `zipalign -c -P 16`；universal APK/AAB 确认含
+arm64-v8a 与 x86_64 两套 native 库；AAB 用 JDK17 `jarsigner` + 同一 debug
+keystore 签名，`META-INF/ANDROIDD.SF/.RSA`，verify exit 0。release-test
+全部是 **Android Debug keystore 冒烟签名，不是生产发布包**。
 
-**验证边界**：真机两轮实际复验的是 debug arm64 与最终 release arm64
-（表中 `81FECD87…` / `7D1A995A…`）；debug x64、release x64 与 universal
-APK/AAB 已从 `4f8902407` 重建并通过签名/16 KB 对齐，但本轮未在
-API 37 模拟器或真机重跑；旧 release arm64 `D3052576…` 的扫码崩溃是已修复
-的历史版本。先前 `f404fee0d` 的模拟器结果不属于这些新哈希。
+## 最终产物运行验证矩阵
 
-## 最终审计（本轮实际执行的检查）
+| 产物 | 环境 | 实际验证 |
+|---|---|---|
+| debug arm64 `D75C137D…` | EBG-AN00 真机 | 安装成功；冷启动 COLD 545ms、pid1787、无 FATAL；会话/机器页正常，更多菜单无浏览器入口；截图 `real-device/60` |
+| release-test arm64 `7F13CE0E…` | EBG-AN00 真机 | 覆盖安装成功；冷启动 COLD 227ms、pid4827、flags 无 DEBUGGABLE、无 FATAL；会话页 + 真实点“机器”显示 live 机器列表；截图 `real-device/61/62`；手机现运行此包 |
+| debug x86_64 `B3840736…` | API37/16KB 模拟器 | 安装成功；force-stop 后 COLD 2574ms、pid2003、无 FATAL；约 20s UI 加载完成后机器页 host-lab 8ms Direct；截图 `emulator/26` |
+| release-test x86_64 `D4BE29A6…` | API37/16KB 模拟器 | 安装成功；启动 pid5315、KhorPages loaded、无 FATAL；约 22s 后机器页 host-lab 11ms Direct；截图 `emulator/27` |
+| universal release APK `F7D0426D…` | API37/16KB 模拟器 | 安装成功；COLD 1242ms、Displayed +1s242ms、pid7146、无 FATAL；约 22s 后机器页 host-lab 5ms Direct；截图 `emulator/28` |
+| universal AAB `276B2643…` | 仅静态 | `jar tf` 双 ABI native libs、META-INF/ANDROIDD.*；`jarsigner -verify` exit0；未直接安装（未跑 bundletool） |
+
+更早的详细模拟器/真机验收（终端/SAF/分享/通知/相机预览/相册 QR 等）
+属于旧哈希，不能直接当作最终包逐项通过；最终包本轮只覆盖安装启动与
+机器/会话页 smoke。
+
+## Android 浏览器 C1–C4（实验 flag debug 真机证据）
+
+> 以下能力均只在 `VITE_KHOR_ANDROID_PAGES=1` 的实验 debug 包验证，最终
+> 默认包不开放 Android 浏览器；详见
+> `ANDROID-NATIVE-PAGES-PLAN.md`、`ANDROID-ROADMAP.md` 与
+> `artifacts/android/real-device/` 日志。
+
+- C1：单出口 broker、旧出口失效、tab 重定向、单 borrow、host-lab↔本机
+  切换（截图 34–36）。
+- C2：原生 WebView 独立覆盖层、open/show/move/hide/close、direct 与
+  borrowed proxy、页面标题/URL/历史前进后退、loading/failure/failed 状态
+  与 retry 恢复、关闭/重开跨代单调 ID、系统返回历史消费、非 loopback
+  LAN 与 `https://example.com/` 经 host-lab、原生 IME 顶部字段输入、
+  中文失败文案与隐藏 Chromium 错误页（截图 37–50）。
+- C3：实测跨出口 cookie/localStorage 泄漏并实现清库+主应用 prefs 延迟
+  恢复（`khor.page.borrows` 持久化旧 borrow、启动 drop、hop 探测等待）
+  （C3a–C3c，日志 + 51）；Activity 重建重绑（50）；进程死亡恢复（51）；
+  `page_state` 在失败/恢复时正确。
+- C4：下载附件经 activeProxy → MediaStore Downloads（17B
+  `khor-download.txt`，54 截图）；JS alert/confirm 默认对话框；target=
+  _blank/window.open 合并同 tab；Android 文件选择器选择 14B 文本并
+  FileReader 读取；真实 multipart 表单 POST 经 proxy 上传（server 收到
+  len203 hasMarker true）并修复重开 GET 覆盖 POST（59）；各步证据 52–59。
+
+## 最终审计
 
 | 检查 | 结果 |
 |---|---|
-| `tsc --noEmit` | 通过 |
-| `node scripts/check-mobile.mjs --static-only` | 通过 |
-| `.github/workflows/android.yml` YAML 解析 | 通过（未在 GitHub runner 执行） |
-| 5 个 APK `apksigner verify` | 全部通过 |
-| 5 个 APK `zipalign -c -P 16 4` | 全部 exit 0 |
-| 产物哈希与 docs / artifacts README / verification 对齐 | 一致 |
-| 残留模拟器/后台任务 | 无（API37 已停止） |
+| 6 个最终产物哈希与 `artifacts/android/README.md` / `.sha256` | 第 32 轮生成后逐项比对一致 |
+| 5 个 APK `apksigner verify` / `zipalign -c -P 16 4` | 全部通过 |
+| AAB `jarsigner -verify` / META-INF/ANDROIDD.* / 双 ABI native libs | exit0 / 存在 / 存在 |
+| `tsc --noEmit`、`check-page-exit.mjs`、`check-page-retention.mjs`（10/10） | 在 C3–C4 相关改动后通过（见各轮记录） |
+| `mobile:static` | 较早轮次通过；最终重建轮未重新运行 |
+| 旧最终产物归档 `previous-4f8902407/` | 17 个文件保留 |
+| 模拟器 | API37/16KB 已停止；`adb devices` 只剩真机 |
+| 真机现态 | 最终 release-test arm64，pid4827，前台机器页；ADB 安装监控 ON、font_scale 1.0；测试截图/ui.xml 清理 |
 | 用户原有未跟踪笔记 | 保留、未提交、未删除 |
-
-## 证据索引
-
-- [ANDROID.md](ANDROID.md)：构建入口、已知限制、完整验证记录
-- [ANDROID-EMULATOR.md](ANDROID-EMULATOR.md)：模拟器环境、逐场景操作、探针结果
-- [ANDROID-NEXT.md](ANDROID-NEXT.md)：剩余能力与优先级
-- [artifacts/android/README.md](../../artifacts/android/README.md)：最终产物表与证据目录
-- 关键证据：
-  - `artifacts/android/emulator/final-lifecycle-network.log`
-  - `artifacts/android/emulator/23-api37-camera-permission.png`、`camera-guard-permission.log`
-  - `artifacts/android/emulator/24-api37-share-sheet.png`、`share-sheet.log`
-  - `artifacts/android/emulator/25-api37-saf-copy-notification.png`、
-    `saf-copy-progress-cancel.log`、`saf-copy-release-cancel.log`
-  - `artifacts/android/emulator/21-api29-polyfills.png`、`22-api29-webview-gate.png`
-  - P2 探针：`proxy-probe.log`、`borrow-probe.log`、`borrow-probe2.log`
-    及对应 `*.py` 脚本
 
 ## 仍未完成 / 阻塞
 
-1. **内嵌网页/借网**：无 Android `native-pages` 插件；`pagesHere=false`。
-   已完成 ProxyController/第二 WebView、真实 borrow、HTTPS/CONNECT、
-   302、POST 的机制验证，并定位 loopback 默认绕过代理（可复用
-   `khor_gui_core::web::hold_loopback`）；WS/WSS、Cookie/存储隔离、几何/
-   IME、切换出口重建、下载/上传、弹窗、`page_shim` 注入仍未验证。
-2. **真实 arm64 设备**：2026-12-15 已接入 HUAWEI EBG-AN00（HarmonyOS
-   4.2.0，Android 12 / API 31，华为 WebView 114.0.5.302），完成第一轮
-   debug + release 真机验收与一个分享文件名修复，见
-   [ANDROID-REAL-DEVICE.md](ANDROID-REAL-DEVICE.md)。仍未完成：实体摄像头
-   对真实二维码的实时扫描（相册 QR 图片解码已通过）、锁屏恢复、30 分钟/
-   进程被杀后的恢复、长断网或网络漫游、横屏下终端重载/状态保持（见真机记录）；
-   第三轮已实测亮屏充电下 5m15s 后台存活，以及 Wi-Fi 关闭→真实离线（UI 显示不通）
-   →恢复后终端执行成功。正式发布前还需
-   用最终修复版本重跑相应真机用例。
-3. **旧系统/旧 WebView**：API 29 stock WebView 74 只能显示「更新
-   Android System WebView」提示页（Tailwind 4 CSS 不支持），且当前
-   WebView 145 的 `minSdkVersion=32` 装不进 Android 10；实际基线更接近
-   Android 12+。API 24 镜像在本机模拟器启动失败。
-4. **正式分发**：无生产 keystore、无 Google Play/GitHub Release 流程；
-   `.github/workflows/android.yml` 未在托管 runner 实际运行。
-5. **其他**：实体摄像头实时扫码；横屏下终端重载慢/换行与转回竖屏落回列表的
-   行为确认；通知点击回会话；锁屏/30 分钟后台；后台传输；SAF in-app 进度 UI、
-   通知权限被拒时的取消入口、低磁盘失败路径；手机本地 Khor Agent/MCP
-   worker（当前禁用）。
+1. **Android 浏览器 C1–C4 未进入正式构建**：最终默认 `pagesHere=false`，
+   不提供浏览器入口。当前缺口：Tauri 在 Activity 重建后保留旧隐藏主
+   WebView（框架级泄漏，本插件未修）；C3a 清库方案会登出同进程其他
+   WebView、主 prefs 恢复非事务（~850ms 窗口）、同出口关最后页再开也清、
+   IndexedDB/SW/HTTP cache 未独立断言；HTTPS 权限/geolocation/相机
+   麦克风未测；下载仅 HTTP LAN 短 text/plain（HTTPS/重定向/大文件/失败
+   取消/通知/打开/非 ASCII/API<29/blob URL 未测；跨 hop cookie 修复未
+   设备验证）；上传仅单文件 text/plain（多选/MIME/图库/云盘/相机
+   capture/persistable URI/HTTPS/多文件未测）；`window.open` 合并同 tab
+   非多窗口；WebRTC/QUIC/WS 泄漏、多 tab 同出口共享语义、其他未声明
+   config change/Activity 销毁清理、孤儿 borrow hint 等未覆盖。
+2. **真实 arm64 设备长时/边界**：实体摄像头对真实二维码实时扫描（相册
+   QR 解码通过）、锁屏恢复、30 分钟后台、长断网/网络漫游、横屏下终端
+   重载/状态保持、通知点击回会话、后台传输、SAF in-app 进度 UI/拒绝
+   通知权限时的取消/低磁盘失败路径；最终新哈希未逐项重跑这些旧用例。
+3. **旧系统/旧 WebView**：API29 stock WebView 74 只显示“需要更新
+   Android System WebView”提示页（Tailwind 4 CSS 不支持）；API24 镜像
+   启动失败；实际基线更接近 Android 12+。
+4. **正式分发**：无生产 keystore/正式 release 签名、无 Play/GitHub
+   Release 上传；`.github/workflows/android.yml` 未在托管 runner 实际
+   运行；AAB 未通过 bundletool/Play 路径安装验证；release-test 均为
+   debug cert。
+5. **其他**：手机本地 Khor Agent/MCP worker 当前禁用；`cargo test`/
+   Windows 宿主回归未跑通（MSVC 链接器/环境错误），Android 目标构建与
+   模拟器/真机执行是主要验证依据。
+
+## 证据索引
+
+- [ANDROID.md](ANDROID.md)：构建入口、已知限制、历史完整验证记录
+- [ANDROID-EMULATOR.md](ANDROID-EMULATOR.md)：模拟器环境/逐场景/第 33 轮最终复验
+- [ANDROID-REAL-DEVICE.md](ANDROID-REAL-DEVICE.md)：真机多轮记录 + 最终构建 smoke
+- [ANDROID-NATIVE-PAGES-PLAN.md](ANDROID-NATIVE-PAGES-PLAN.md)：C1–C4 实施进展与边界
+- [ANDROID-ROADMAP.md](ANDROID-ROADMAP.md)：阶段进展与发布状态
+- [ANDROID-NEXT.md](ANDROID-NEXT.md)：更早的下一阶段计划（部分已被 C1–C4 取代）
+- `artifacts/android/final-rebuild.log`、`artifacts/android/README.md`
+- `artifacts/android/emulator/final-artifact-smoke.log`、`26–28` 截图
+- `artifacts/android/real-device/60–62` 截图、`c2-*`/`c3-*`/`c4-*` 日志与 28–59 截图
+- `artifacts/android/previous-4f8902407/`（旧最终产物与验证文件）

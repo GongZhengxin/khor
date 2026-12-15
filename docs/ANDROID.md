@@ -1,5 +1,12 @@
 # Android
 
+> **2026-12-16 状态更新**：最终 APK/AAB 已从代码 `9fe159c69`（含 C1–C4）
+> 默认 flag OFF 重建，并在真机（debug/release arm64）与 API37/16KB
+> 模拟器（debug/release x64、universal APK）完成安装启动 smoke。当前
+> 权威摘要/哈希/验证边界见 [ANDROID-ACCEPTANCE.md](ANDROID-ACCEPTANCE.md)
+> 与 `artifacts/android/final-rebuild.log`；C1–C4 仍只在实验 flag debug
+> 包验证，最终 Android `pagesHere=false`。本页下方较早记录属历史状态。
+
 > 2026-12-14 首版落地：同一份 Tauri 2 app，Android 工程、调试 APK 构建、
 > SAF 目录/文件选择与保存、安全区/输入法让位、系统返回键都已走通。
 > 2026-12-15 在 WHPX 加速的 API 36 模拟器上实际跑通主界面、配对、远程终端、
