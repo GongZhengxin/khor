@@ -135,6 +135,23 @@
   重建；Tauri 留下旧隐藏主 WebView 目标（2→3，框架级泄漏）；进程死亡/
   其他配置变化/DontKeepActivities、C3a 存储取舍、弹窗/下载/上传/权限、
   WS/WebRTC/QUIC、生产签名/CI 仍缺；最终产物未重建。
+- **阶段 C3c（第 28 轮，进程死亡恢复：stale borrow 清理 + 冷启动出口等待）**：
+  旧实验包在 host-lab 打开页面后 HOME+`am kill`，重启首次打开遇
+  `ERR_CONNECTION_CLOSED`（stale borrow），切 direct 可恢复；又发现冷启动
+  host-lab `.hop===null` 时 BrowseLanding 提前回退本机并永久把 tab
+  retarget 为 EBG。修复 `fd8ee61f2`（held.ts 将 open borrow sessions 持久
+  到 `khor.page.borrows`；single-exit `dropAllBorrows` 读取并 drop 旧
+  sessions 后清 key）+ `1e1cef426`（当前/last device 行 hop===null 时等待
+  探测，quiet/paused 仍回退）。最终实验 debug `4DFAF552…C4DA`（冷启动
+  547ms、pid 2104）：host-lab 首次 timeout（-8→`请求超时`）retry 成功；
+  返回会话页后 HOME+am kill，冷重启 pid 6289（COLD 545ms），进浏览器后
+  key 被消费为 null、tab device 仍 host-lab；打开 12s 后 page_state
+  finished host-lab proxied true、外部 Example Domain 真实页面；新 borrow
+  `f5d7…`（截图 51）。边界：仅实验 debug；最终 recovery 杀死于会话页
+  （borrow 保留在 ledger）；持久 key 依赖 localStorage 落盘（等待
+  8–10s）；空浏览器冷启动/删最后 tab 会留 orphan key（本轮手动
+  close_web 清）；Tauri 隐藏 WebView、C3a 取舍、弹窗/下载/上传/权限、
+  WS/WebRTC/QUIC、生产签名/CI 与最终产物重建仍缺。
   见 `ANDROID-NATIVE-PAGES-PLAN.md` 的“实施进展”。
 
 ## 阶段 A：真机验收与 P0 修复（立即，约 1–2 天）

@@ -395,6 +395,65 @@
     恢复未在本轮验证；异步 onDestroy clearProxyOverride 的时序边界、
     C3a 存储隔离取舍、下载/上传/弹窗/权限、WS/WebRTC/QUIC、生产签名/
     Play/CI 仍未完成；最终 release artifacts 未重建。
+- **C3c（第 28 轮，进程死亡后 stale borrow 清理 + 冷启动出口等待）**：
+  - 基线（`380DE107…`，Round 27 的 pid 22581 在 host-lab 打开
+    example.com 后被 HOME + `am kill` 杀，logcat `Killing ... adj 700:
+    kill background`；重启 pid 29680、冷启动 581ms）：持久 tab 仍为
+    Example Domain，但首次打开空白/DOM `无法连接到服务器`，稍后
+    `page_state` failed error `android.webkit.WebViewClient -6
+    net::ERR_CONNECTION_CLOSED`、外部目标 chrome-error；retry 当时无效，
+    切 direct EBG 可加载、再切回 host-lab 成功 → 进程死亡后首次拿到的
+    borrow 已失效，手动切出口可恢复。
+  - 第二个问题（中间构建重建过程中观察到）：冷启动进入 BrowseLanding
+    时如果当前 host-lab 设备行的 `hop` 仍为 null（探测未回），初始出口
+    选择回退到本机 EBG-AN00，并把所有持久 tab 重定向/写为 EBG id
+    （`tabs_list.device` 由 a103… 变 b8ed…，页面 proxied=false，而
+    machinePref 仍 a103…）。
+  - 修复：`fd8ee61f2` 在 `held.ts` 把 open borrow sessions 持久化到主
+    WebView localStorage `khor.page.borrows`（holdBorrow/sweepBorrows
+    更新；open 清空时删除）；仅 `singleExitPages` 的 `dropAllBorrows`
+    读取持久 sessions，并入 drop 列表、清 key、await `dropWebBorrow`；
+    在下次 borrow 前释放上次进程遗留的 lease。`1e1cef426` 在
+    `BrowseLanding` 初始出口 effect 中，若当前 tab 的 device 行存在、
+    非 me、非 paused 且 `hop===null`，或当前无 device 但 lastPageMachine
+    行 hop===null，则等待探测结果，不提前回退到本机（quiet/paused 仍按
+    原逻辑回退）。`tsc`、`check-page-exit`、`check-page-retention`
+    （10/10）通过。
+  - 构建：flag debug Vite+Rust 两轮（1m15s、1m10s）+ Gradle 6s；最终
+    `1e1cef426` APK 495,102,751 bytes / SHA-256
+    `4DFAF552…C4DA`，v2 签名+zipalign 通过（未归档/非最终）；22:56:41
+    重装成功、ADB 监控 ON、数据保留；冷启动 547ms、pid `2104`、font_scale
+    1.0、无 FATAL。
+  - 真机最终验证：切 host-lab 时 hop=4984ms，首次加载
+    `ERR_TIMED_OUT` → DOM `请求超时`+重试（Android -8 映射实测）；点
+    retry 后 `page_state` finished view6/navigation11/revision14、
+    exit host-lab、proxied true、error null；borrows 持久 key
+    `["borrow/1f4d8335670989b4"]`。返回 tab 列表→会话页、等待 8s，HOME
+    等 10s 后 `am kill`；冷重启 pid `6289`、COLD 545ms，落在会话页；
+    此时 key 仍为 `1f4d…`。等 3s 后 更多→浏览器：2s 时 tab device 仍
+    host-lab（等待生效）、key 仍在；再 6s 后 key 变 null（旧 borrow 被
+    dropAllBorrows 消费）且 tab device 仍 host-lab（不再被改 direct）。
+    点开 tab：12s 后 `page_state` finished view1/navigation2/revision6、
+    exit host-lab、proxied true、error null；DOM body example.com；
+    localStorage 新 key `["borrow/f5d72941cc42b920"]`；外部目标
+    DE6EA3 https://example.com title Example Domain，真实内容为
+    example-domain 中文提示；截图 51；无 FATAL；无需 retry/手动切出口。
+  - 清理：测试 tab 经 UI 删除（浏览器空）；`khor.persist.test` 删除。
+    观察到删除最后 tab 后 ledger 仍持有 host-lab borrow、key 未消失；
+    空浏览器 force-stop 冷重启（COLD 505ms、pid 9626）也未触发 broker
+    switch，key 仍在；手动 `close_web(borrow/f5d7…)` 并删除 key、确认
+    borrows=null。CDP forward 移除、ADB 监控 ON；手机停在实验 debug
+    `4DFAF552…C4DA`、pid 9626、空浏览器页。证据
+    `real-device/c3-process-death-recovery.log` 与 51 截图。
+  - 边界：仅实验 debug；最终 recovery 测试在会话页（页面已返回 tab
+    列表、borrow 仍在 ledger）时杀进程，不是页面前台时；基线已验证前台
+    被杀会遇 stale borrow。持久 key 依赖 WebView localStorage 落盘：测试
+    在 holdBorrow/退后台后等待 8–10s 再杀（更短等待曾丢 key）；刚打开
+    就立即杀可能丢 hint。只有 singleExitPages 使用持久 drop；启动等待只
+    针对 `hop===null`，真正 quiet/paused 仍回退。删除最后 tab/空浏览器
+    冷启动会遗留 key（本轮手动清理；下次 broker switch 会消费）；
+    Tauri 隐藏 WebView 泄漏、C3a 存储取舍、下载/上传/弹窗/权限、
+    WS/WebRTC/QUIC、生产签名/CI 与最终产物重建仍未完成。
 
 ## 关键约束（先记住）
 
