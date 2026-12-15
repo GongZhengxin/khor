@@ -60,6 +60,14 @@
   出现；验证 broker close→drop→retarget 与 clear/set proxy + borrow/loopback
   重装循环，全程无 FATAL。仍缺页面 title/导航/历史/返回键/IME/错误反馈等，
   最终产物未重建。
+- **阶段 C2d（第 21 轮，页面事件与历史前进后退通过）**：Kotlin→JNI→Rust→
+  `emit_to("main")` 发出 `page:title`/`page:went`/`page:steps`；Android
+  `page_steps`/`page_step`（back/forward/reload/retry/stop/pass）接通；
+  修复 title/went 同帧乱序导致 URL 被旧 path 覆盖（`996d2245a`）。真机
+  real UI 两页 marker：点链接后 tabs url/title 同步；点后退/前进后 URL、
+  title、steps 和按钮 disabled 状态均正确；冷启动 566ms、pid 16304、无
+  FATAL。仍缺 `page:navigation`/`page_state` loading/error/retry 事件、系统
+  返回键、IME、cookie 隔离等；最终产物未重建。
   见 `ANDROID-NATIVE-PAGES-PLAN.md` 的“实施进展”。
 
 ## 阶段 A：真机验收与 P0 修复（立即，约 1–2 天）

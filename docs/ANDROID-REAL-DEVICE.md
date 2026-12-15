@@ -379,3 +379,41 @@
   只显示地址而非网页 title）；`singleExitPages` 是构建期实验开关，最终
   release artifacts 未重建；手机现停在实验 debug arm64（pid 10080）。
 - 证据：`real-device/c2-ui-single-exit-smoke.log`、34–36 截图。
+
+### 追加：页面 title / URL 变化 / 历史前进后退（21:42–21:49，实验 debug）
+
+- 代码：`e2927e4f3`（事件管线）+ `1a1abc1a4`/`a3c660f79`（Kotlin 编译修复：
+  title 来自 `WebChromeClient.onReceivedTitle`）+ `996d2245a`（page went/
+  title 同帧乱序的乐观 route 修复）。Rust 导出 JNI
+  `Java_cloud_khor_pages_KhorPagesPlugin_nativePageEvent`，经 setup 捕获的
+  `AppHandle` `emit_to("main", "page:title"/"page:went"/"page:steps")`；
+  Kotlin `pageSteps`/`pageStep` 接通 Rust `page_steps`/`page_step` Android
+  分支（back/forward/reload/retry/stop/pass）。
+- 实验 debug（`VITE_KHOR_ANDROID_PAGES=1`，495,064,351 bytes / SHA-256
+  `B7387B2F2D04AF028F71BE4FDC477AF56FB88F565B39A6A3CCDD5500A983BCB1`，
+  v2 签名+zipalign 通过，未归档/非最终产物）；21:49:17 临时关 ADB 安装
+  监控重装成功并恢复 ON；数据保留；force-stop 冷启动 `TotalTime: 566ms`，
+  pid `16304`，无 FATAL。
+- 真机 UI 实测（host marker 两页：`/` title `KHOR_MARKER_HOME`，
+  `/second` title `KHOR_MARKER_SECOND`）：
+  - 重装后 tab 列表可见 `KHOR_MARKER_SECOND`、路径 `/second`；打开后原生页
+    显示 SECOND OK；实点 HOME PAGE 链接后 `tabs_list` 的 url/title 同步为
+    `http://127.0.0.1:8765/` + `KHOR_MARKER_HOME`（截图 38），
+    `page_steps` `{back:true,forward:false}`。
+  - 实点 DOM 历史后退按钮（约 230,2220）→ url `/second`、title SECOND、
+    `page_steps` `{back:false,forward:true}`；DOM 控件 back disabled、
+    forward enabled。点前进 → 回到 `/` + HOME。
+  - 经 CDP 旁听事件流：`page:went`（精确 URL）、`page:steps`（`"11"`/
+    `"10"`）、`page:title` 经 JNI→Rust→main 实际送达；`tabs_list` 保存真实
+    网页 title（窄 deck 仍按设计显示 host，tab 行/hover 保存 title）。
+  - 发现并修复的竞态：早期构建中 title 事件可能晚于 went，旧 render 的
+    `tabs.current.path` 会把 URL 写回 `/`（观察到 title SECOND + url `/`）；
+    `996d2245a` 的 route ref 修复后最终构建中 URL+title 同步正确。
+- 清理：经 UI 删除测试 tab（浏览器显示无打开网页）；marker server 停止
+  （8765 无监听）；手机临时截图/`ui.xml` 删除；CDP forward 移除；ADB
+  安装监控 ON；手机留在实验 debug `B7387B2F…BCB1`、pid 16304、前台亮屏。
+- **边界**：仍仅实验 debug + host loopback marker；未测非 loopback 外部站点
+  经 proxy；尚无 `page:navigation`/`page_state` 的 loading/error/retry 反馈
+  （仅 title/went/steps），未测 stop、IME、权限、弹窗、下载/上传、cookie
+  隔离、Activity 重建、系统返回键；最终 release artifacts 未重建。
+- 证据：`real-device/c2-page-events-history.log`、37–38 截图。

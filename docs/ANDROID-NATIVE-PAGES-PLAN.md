@@ -154,9 +154,43 @@
     marker server 停止、临时文件与 CDP forward 清理。
   - 边界：实验 debug、仅 host loopback marker 页面（未测非 loopback 外部
     站点经 proxy）；页面标题/URL 变化/历史事件/返回/重新加载/IME/错误 UI/
-    权限/弹窗/下载/上传/cookie 隔离/Activity 重建仍缺（当前 tab/deck 只显示
-    地址，不显示网页 title）；`singleExitPages` 仍为构建期实验开关，最终
-    release artifacts 未重建，手机现停在该实验 debug arm64（pid 10080）。
+    权限/弹窗/下载/上传/cookie 隔离/Activity 重建仍缺（当时没有 title/
+    导航事件）；`singleExitPages` 仍为构建期实验开关，最终 release
+    artifacts 未重建。
+- **C2d（第 21 轮，页面 title / URL 变化 / 历史步骤事件与前进后退真机通过）**：
+  - Kotlin `KhorPagesPlugin`：`WebChromeClient.onReceivedTitle`（不是
+    WebViewClient）发 `title`；`WebViewClient.onPageFinished` /
+    `doUpdateVisitedHistory` 经 `reportUrl`/`reportSteps` 去重后发 `went`、
+    `steps`（`"00".."11"`）。回调只在 `records[tab]?.view === view` 时发；
+    `nativePageEvent(tab,kind,text)` 为 external JNI。新增命令
+    `pageSteps`（返回 present/back/forward）与 `pageStep`
+    （back/forward/reload/retry/pass/stop）。
+  - Rust `tauri-plugin-khor-pages`：新增 jni 依赖；导出
+    `Java_cloud_khor_pages_KhorPagesPlugin_nativePageEvent`，用 setup 时捕获的
+    `AppHandle` `emit_to("main", "page:title"/"page:went"/"page:steps",
+    {tab,text})`；新增 `steps`/`step` wrapper。`src-tauri/src/lib.rs` 的
+    Android `page_steps`/`page_step` 接上（desktop/iOS 分支不变）。
+  - 真机修复的 UI 竞态（`996d2245a`）：`page:went` 先于 `page:title` 到达时，
+    title 回调读取旧 render 的 `tabs.current.path` 会把刚更新的 URL 写回旧
+    path（观察到 title=SECOND 而 url 仍 `/`）。BrowseLanding 新增乐观
+    route ref，`routePlace`/`routeTitle` 互相读取最新 path/title。
+  - 验证：`cargo check --target aarch64-linux-android -p khor-gui` 通过；
+    实验 debug（`VITE_KHOR_ANDROID_PAGES=1`，Vite ~48s + Rust 56.96s +
+    Gradle 6s；APK 495,064,351 bytes / `B7387B2F…BCB1`，非最终产物）装在
+    真机 pid `16304`、冷启动 566ms、无 FATAL。两页 host marker
+    （`/` title `KHOR_MARKER_HOME`，`/second` title `KHOR_MARKER_SECOND`）：
+    实点链接后 `tabs_list` url/title 同步为 `/`+HOME；实点页面历史后退 →
+    `/second`+SECOND，`page_steps` `{back:false,forward:true}`；点前进 → 回
+    `/`+HOME。CDP 旁听原生事件流确认 `page:went`/`page:steps`/`page:title`
+    经 JNI→Rust→main 送达；`tabs_list` 显示真实网页 title（窄 deck 仍按设计
+    显示 host，tab 行保存 title）。证据 `real-device/37–38` 与
+    `c2-page-events-history.log`。
+  - 边界：仍仅实验 debug + host loopback marker；未测非 loopback 外部站点
+    经 proxy；尚无 `page:navigation`/`page_state` 的 loading/error/failed/
+    retry 反馈（只有 title/went/steps），也未测 stop/IME/权限/弹窗/下载/
+    上传/cookie 隔离/Activity 重建/系统返回键；最终 release artifacts 未
+    重建，手机现停在实验 debug `B7387B2F…BCB1`（pid 16304）；ADB 安装监控
+    ON、测试 server/临时文件/forward 已清理。
 
 ## 关键约束（先记住）
 
