@@ -13,6 +13,8 @@
 use std::collections::HashMap;
 #[cfg(target_os = "android")]
 use std::sync::{Mutex, OnceLock};
+#[cfg(target_os = "android")]
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(target_os = "android")]
 use khor_gui_core::web::{
@@ -91,6 +93,17 @@ fn navs() -> &'static Mutex<HashMap<String, TabNav>> {
     NAVS.get_or_init(Default::default)
 }
 
+/// View/navigation/revision ids are decimal and must stay strictly new across
+/// close+reopen of the same tab: the frontend keeps its last accepted snapshot
+/// and ignores a lower revision even after a native view was destroyed.
+#[cfg(target_os = "android")]
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+#[cfg(target_os = "android")]
+fn next_id() -> u64 {
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 #[cfg(target_os = "android")]
 fn snapshot(tab: &str, nav: &TabNav) -> PageNavigationState {
     PageNavigationState {
@@ -131,8 +144,8 @@ fn nav_open(tab: &str, url: &str, exit: &str, proxied: bool) {
             } else {
                 nav.requested_url = url.to_owned();
                 nav.url = url.to_owned();
-                nav.navigation = nav.navigation.saturating_add(1);
-                nav.revision = nav.revision.saturating_add(1);
+                nav.navigation = next_id();
+                nav.revision = next_id();
                 nav.phase = PageNavigationPhase::Opening;
                 nav.estimate = None;
                 nav.error = None;
@@ -140,9 +153,9 @@ fn nav_open(tab: &str, url: &str, exit: &str, proxied: bool) {
             }
         } else {
             let nav = TabNav {
-                view: 1,
-                navigation: 1,
-                revision: 1,
+                view: next_id(),
+                navigation: next_id(),
+                revision: next_id(),
                 phase: PageNavigationPhase::Opening,
                 estimate: None,
                 requested_url: url.to_owned(),
@@ -183,7 +196,7 @@ fn nav_event(tab: &str, kind: &str, text: &str) {
         match kind {
             "begin" => {
                 if nav.phase != PageNavigationPhase::Opening {
-                    nav.navigation = nav.navigation.saturating_add(1);
+                    nav.navigation = next_id();
                 }
                 nav.phase = PageNavigationPhase::Started;
                 nav.estimate = None;
@@ -259,7 +272,7 @@ fn nav_event(tab: &str, kind: &str, text: &str) {
             }
             _ => return,
         }
-        nav.revision = nav.revision.saturating_add(1);
+        nav.revision = next_id();
         snapshot(tab, nav)
     };
     emit(
@@ -273,6 +286,18 @@ fn nav_event(tab: &str, kind: &str, text: &str) {
 pub fn state(tab: &str) -> Option<PageNavigationState> {
     let map = navs().lock().ok()?;
     map.get(tab).map(|nav| snapshot(tab, nav))
+}
+
+/// Chromium's own error document may fire title/went/steps after a main-frame
+/// failure or a stop. Those are not the page's identity; keep the last good
+/// URL/title while the navigation state carries the failure.
+#[cfg(target_os = "android")]
+fn words_allowed(tab: &str) -> bool {
+    navs()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(tab).map(|nav| !matches!(nav.phase, PageNavigationPhase::Failed | PageNavigationPhase::Cancelled)))
+        .unwrap_or(true)
 }
 
 /// Kotlin's `private external fun nativePageEvent(tab, kind, text)` lands
@@ -297,9 +322,9 @@ pub extern "system" fn Java_cloud_khor_pages_KhorPagesPlugin_nativePageEvent(
         return;
     };
     match kind.as_str() {
-        "title" => word(&tab, "page:title", &text),
-        "went" => word(&tab, "page:went", &text),
-        "steps" => word(&tab, "page:steps", &text),
+        "title" if words_allowed(&tab) => word(&tab, "page:title", &text),
+        "went" if words_allowed(&tab) => word(&tab, "page:went", &text),
+        "steps" if words_allowed(&tab) => word(&tab, "page:steps", &text),
         "begin" | "commit" | "finish" | "fail" | "cancel" => nav_event(&tab, &kind, &text),
         _ => {}
     }
