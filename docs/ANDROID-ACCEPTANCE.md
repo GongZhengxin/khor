@@ -70,7 +70,7 @@ keystore 签名，`META-INF/ANDROIDD.SF/.RSA`，verify exit 0。release-test
 |---|---|---|
 | debug arm64 `D75C137D…` | EBG-AN00 真机 | 安装成功；冷启动 COLD 545ms、pid1787、无 FATAL；会话/机器页正常，更多菜单无浏览器入口；截图 `real-device/60` |
 | release-test arm64 `7F13CE0E…` | EBG-AN00 真机 | 覆盖安装成功；冷启动 COLD 227ms、pid4827、flags 无 DEBUGGABLE、无 FATAL；会话页 + 真实点“机器”显示 live 机器列表；第 35 轮真实点现有 `powershell.exe (base)` 会话并只读附着终端显示真实 scrollback；截图 `real-device/61–63/63a`；手机现运行此包 |
-| debug x86_64 `B3840736…` | API37/16KB 模拟器 | 安装成功；force-stop 后 COLD 2574ms、pid2003、无 FATAL；约 20s UI 加载完成后机器页 host-lab 8ms Direct；截图 `emulator/26` |
+| debug x86_64 `B3840736…` | API37/16KB 模拟器 | 安装成功；force-stop 后 COLD 2574ms、pid2003、无 FATAL；约 20s UI 加载完成后机器页 host-lab 8ms Direct；截图 `emulator/26`。第 36 轮同包 CDP 发 `notify_finished`→HOME→通知栏真实点 Khor 通知→同 pid2857 回前台并恢复原机器页（截图 `emulator/29/30`） |
 | release-test x86_64 `D4BE29A6…` | API37/16KB 模拟器 | 安装成功；启动 pid5315、KhorPages loaded、无 FATAL；约 22s 后机器页 host-lab 11ms Direct；截图 `emulator/27` |
 | universal release APK `F7D0426D…` | API37/16KB 模拟器 | 安装成功；COLD 1242ms、Displayed +1s242ms、pid7146、无 FATAL；约 22s 后机器页 host-lab 5ms Direct；截图 `emulator/28` |
 | universal AAB `276B2643…` | 仅静态 | `jar tf` 双 ABI native libs、META-INF/ANDROIDD.*；`jarsigner -verify` exit0；未直接安装（未跑 bundletool） |
@@ -114,7 +114,7 @@ keystore 签名，`META-INF/ANDROIDD.SF/.RSA`，verify exit 0。release-test
 | `node scripts/check-mobile.mjs --static-only` | 2026-12-16 最终复跑通过：source contracts passed（同上日志） |
 | 旧最终产物归档 `previous-4f8902407/` | 17 个文件保留 |
 | 模拟器 | API37/16KB 已停止；`adb devices` 只剩真机 |
-| 真机现态 | 最终 release-test arm64，pid4827，前台机器页；ADB 安装监控 ON、font_scale 1.0；测试截图/ui.xml 清理 |
+| 真机现态 | 最终 release-test arm64，第 36 轮重装恢复后 pid9467、MainActivity 前台（COLD 230ms、无 DEBUGGABLE）；ADB 安装监控 ON、font_scale 1.0；测试截图/ui.xml 清理 |
 | 用户原有未跟踪笔记 | 保留、未提交、未删除 |
 
 ## 仍未完成 / 阻塞
@@ -132,8 +132,13 @@ keystore 签名，`META-INF/ANDROIDD.SF/.RSA`，verify exit 0。release-test
    config change/Activity 销毁清理、孤儿 borrow hint 等未覆盖。
 2. **真实 arm64 设备长时/边界**：实体摄像头对真实二维码实时扫描（相册
    QR 解码通过）、锁屏恢复、30 分钟后台、长断网/网络漫游、横屏下终端
-   重载/状态保持、通知点击回会话、后台传输、SAF in-app 进度 UI/拒绝
-   通知权限时的取消/低磁盘失败路径；最终新哈希未逐项重跑这些旧用例。
+   重载/状态保持、后台传输、SAF in-app 进度 UI/拒绝通知权限时的取消/
+   低磁盘失败路径；最终新哈希未逐项重跑这些旧用例。通知点击：第 36 轮在
+   API37/16KB 模拟器最终 debug x64 上验证“已有任务通知显示→真实点击→
+   回前台并恢复原屏幕”；真机最终 debug arm64 的 `dumpsys notification`
+   确认记录创建（title/body/importance3）但 HarmonyOS 通知栏中未定位到
+   卡片、未点击；真机通知栏可见性/点击、deep-link 到特定会话、进程被杀
+   后的通知冷启动仍未验证。
 3. **旧系统/旧 WebView**：API29 stock WebView 74 只显示“需要更新
    Android System WebView”提示页（Tailwind 4 CSS 不支持）；API24 镜像
    启动失败；实际基线更接近 Android 12+。
@@ -155,6 +160,7 @@ keystore 签名，`META-INF/ANDROIDD.SF/.RSA`，verify exit 0。release-test
 - [ANDROID-NEXT.md](ANDROID-NEXT.md)：更早的下一阶段计划（部分已被 C1–C4 取代）
 - `artifacts/android/final-rebuild.log`、`artifacts/android/README.md`
 - `artifacts/android/emulator/final-artifact-smoke.log`、`26–28` 截图
+- `artifacts/android/emulator/final-notification-click.log`、`29–30` 截图
 - `artifacts/android/real-device/60–62` 截图、`c2-*`/`c3-*`/`c4-*` 日志与 28–59 截图
 - `artifacts/android/real-device/63–63a` 截图、`final-release-session-smoke.log`
 - `artifacts/android/previous-4f8902407/`（旧最终产物与验证文件）

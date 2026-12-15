@@ -978,3 +978,22 @@
 - 边界：仅只读附着现有会话；最终包上的新命令输入/IME/长时输出未重新测，
   其他旧核心流程仍只有较早 4f8902407 构建的详细验收；所有剩余平台/发布
   缺口见 `ANDROID-ACCEPTANCE.md`。
+
+### 追加：第 36 轮真机通知记录/通知栏对照与最终态恢复（2026-12-16）
+
+- 为对照通知点击，临时在 EBG-AN00 安装最终 debug arm64（`D75C137D…`，
+  COLD 539ms、pid 2632）。CDP 调
+  `notify_finished(title="Khor final click test", body="Tap to return to
+  Khor")`；`dumpsys notification --noredact` 确认
+  `NotificationRecord pkg=io.github.colehank.khor importance=3` 及 title/body
+  创建成功。HOME 后展开 HarmonyOS 通知栏：既有大量低优先级华为/资讯通知，
+  滚动多次未定位 Khor 卡片，未能在真机通知栏点击（不算作真机点击通过）。
+  对应 API37/16KB 模拟器最终 debug x64 的显示→点击→回前台原机器页验证
+  见 `ANDROID-EMULATOR.md` 第 36 轮、`emulator/29–30` 与
+  `emulator/final-notification-click.log`。
+- 随后重装最终 release-test arm64（`7F13CE0E…`）并恢复：`am start -W`
+  Status ok / COLD **230ms**、pid **9467**、MainActivity 前台、flags 无
+  DEBUGGABLE、无 FATAL；ADB 监控 ON、font_scale 1.0；临时通知栏/ui 截图
+  已清理，CDP forward 移除。手机现运行最终 release-test arm64、pid9467。
+- 边界：真机通知栏可见性/点击、通知 deep-link 到特定会话、进程被杀后
+  通过通知冷启动未验证；其余缺口不变。

@@ -223,6 +223,16 @@
   无生产 keystore/Play/托管 CI；最终包不含 Android 浏览器
   入口，C1–C4 仅 flag 实验包验证；旧缺口仍在。详见
   `artifacts/android/final-rebuild.log`。
+- **通知点击前置复验（第 36 轮）**：API37/16KB 模拟器最终 debug
+  x86_64（B384…）经 CDP 调 `notify_finished` 创建通知（dumpsys 确认
+  title/body/importance3），HOME 后通知栏截图 29 可见 Khor 通知；真实点
+  (500,760) 后同 pid2857 MainActivity 回前台，约 3s 后 CDP visible 且
+  恢复原机器页（截图 30），无 FATAL。真机最终 debug arm64 的
+  `notify_finished` 也确认创建记录，但 HarmonyOS 通知栏有大量既有低
+  优先级通知，未定位/点击 Khor 卡片。故仅有“已有任务通知点击回前台原屏”
+  的模拟器证据；HarmonyOS 通知栏可见/点击、deep-link 到特定会话、进程
+  被杀后的通知冷启动仍缺。详见 `ANDROID-EMULATOR.md` 第 36 轮、
+  `emulator/final-notification-click.log`。
   见 `ANDROID-NATIVE-PAGES-PLAN.md` 的“实施进展”。
 
 ## 阶段 A：真机验收与 P0 修复（立即，约 1–2 天）

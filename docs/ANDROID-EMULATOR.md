@@ -360,3 +360,37 @@ debug x64（`E00E1FEB...`）。最终统一重建后的 x64 release
   未改真机状态（EBG-AN00 仍运行最终 release-test arm64、pid 4827）。
   证据与记录：`artifacts/android/emulator/26–28*.png`、
   `emulator/final-artifact-smoke.log`、`artifacts/android/final-rebuild.log`。
+
+## 第 36 轮：最终 debug x86_64 通知显示/点击回前台复验（2026-12-16）
+
+- 环境：重新启动 `khor-api37-16k`（API37/16KB，x86_64，headless），从第 33
+  轮最终 universal release 覆盖安装最终 **debug x86_64**
+  （`B3840736…4554`，303,454,725 bytes，默认 flag OFF），`adb install -r`
+  Success。force-stop 后 `am start -W` Status ok / COLD 1545ms / pid 2857；
+  等待至 WebView DOM 为机器页（host-lab 3ms Direct、本机等）。CDP 连接
+  WebView，`Notification.permission=granted`。
+- 通过 CDP 调应用命令
+  `window.__TAURI_INTERNALS__.invoke("notify_finished",{title:"Khor final emulator click test",body:"Tap to return to Khor"})`；
+  `dumpsys notification --noredact` 确认
+  `NotificationRecord pkg=io.github.colehank.khor id=133884192 importance=3`，
+  `android.title=String (Khor final emulator click test)`、
+  `android.text=String (Tap to return to Khor)`。
+- 按 HOME 后展开通知栏（`cmd statusbar expand-notifications`），截图 29
+  显示 **Khor · now / Khor final emulator click test** 通知卡片；真实 adb
+  点 (500,760) 通知。点击后同一 pid `2857` 存活、
+  `mCurrentFocus=io.github.colehank.khor/.MainActivity`；立即截图为过渡白帧
+  （21,519 bytes），约 3s 后 WebView CDP `visibilityState=visible`，DOM 再次
+  显示机器页 `Machines | host-lab | 10 ms | Direct | 7 seconds ...`，
+  截图 30（221,690 bytes）为机器页；无 FATAL。
+- 真机同轮对照：最终 debug arm64 在 EBG-AN00 上 `notify_finished` 经
+  `dumpsys notification` 确认成功创建 `Khor final click test` 记录
+  （importance=3）；但 HarmonyOS 通知栏有大量既有低优先级华为/资讯通知，
+  滚动多次未定位到 Khor 测试通知卡片，**未在真机通知栏点击**。随后手机已
+  恢复最终 release-test arm64，冷启动 COLD 230ms、pid 9467、无
+  DEBUGGABLE、ADB 监控 ON、font_scale1.0。
+- 清理：模拟器/手机临时截图与 ui.xml 删除，forward 移除，`adb emu kill`
+  停止模拟器（后台作业 exit0）；`adb devices` 仅真机。
+- 结论/边界：API37/16KB **已有任务**的通知显示→点击→恢复原任务/原屏幕
+  已验证；它不验证通知 deep-link 到特定会话、进程被杀后的通知冷启动、
+  HarmonyOS 通知栏可见性/点击，也没有复测权限请求 UI（本轮用 `pm grant`）。
+  证据 `emulator/29–30*.png`、`emulator/final-notification-click.log`。
