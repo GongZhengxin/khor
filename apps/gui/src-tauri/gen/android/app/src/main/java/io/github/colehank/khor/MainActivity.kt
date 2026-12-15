@@ -1,5 +1,6 @@
 package io.github.colehank.khor
 
+import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -87,6 +88,11 @@ class MainActivity : TauriActivity() {
     for (delay in longArrayOf(0L, 250L, 800L, 1800L, 3500L)) {
       handler.postDelayed({ pushInsets() }, delay)
     }
+  }
+
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    if (KhorPagesPlugin.onFileChooserResult(requestCode, resultCode, data)) return
+    super.onActivityResult(requestCode, resultCode, data)
   }
 
   private fun pushInsets() {

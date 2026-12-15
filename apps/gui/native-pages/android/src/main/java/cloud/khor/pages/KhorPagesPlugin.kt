@@ -2,6 +2,7 @@ package cloud.khor.pages
 
 import android.app.Activity
 import android.content.ContentValues
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
@@ -52,6 +53,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 private const val TAG = "KhorPages"
+private const val FILE_CHOOSER_REQUEST = 48271
 
 @InvokeArg
 class OpenPageArgs {
@@ -127,6 +129,14 @@ class KhorPagesPlugin(private var activity: Activity) : Plugin(activity) {
         fun attachWebView(activity: Activity, webView: WebView) {
             active?.rebind(activity, webView)
         }
+
+        /** MainActivity.onActivityResult forwards the system file picker here. */
+        @JvmStatic
+        fun onFileChooserResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+            if (requestCode != FILE_CHOOSER_REQUEST) return false
+            active?.completeFileChooser(resultCode, data)
+            return true
+        }
     }
 
     private var host: ViewGroup? = null
@@ -140,6 +150,8 @@ class KhorPagesPlugin(private var activity: Activity) : Plugin(activity) {
     private val waitingForStorage = ArrayList<() -> Unit>()
     private var clearCacheOnNextOpen = false
     private var destroyed = false
+    private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingFileTab: String? = null
 
     /** Main-thread WebView callbacks cross JNI here; Rust emits to "main". */
     private external fun nativePageEvent(tab: String, kind: String, text: String)
@@ -199,6 +211,7 @@ class KhorPagesPlugin(private var activity: Activity) : Plugin(activity) {
      */
     override fun onDestroy(activity: AppCompatActivity) {
         destroyed = true
+        cancelPendingFileChooser()
         for ((invoke, _) in pendingOpens) {
             try { invoke.reject("activity destroyed") } catch (_: Exception) {}
         }
@@ -386,6 +399,38 @@ class KhorPagesPlugin(private var activity: Activity) : Plugin(activity) {
                 record.reportedTitle = title
                 nativePageEvent(tab, "title", title)
             }
+
+            override fun onShowFileChooser(
+                view: WebView,
+                filePathCallback: ValueCallback<Array<Uri>>,
+                fileChooserParams: WebChromeClient.FileChooserParams,
+            ): Boolean {
+                if (records[tab]?.view !== view || destroyed) {
+                    filePathCallback.onReceiveValue(null)
+                    return false
+                }
+                cancelPendingFileChooser()
+                val accepts = (fileChooserParams.acceptTypes ?: emptyArray())
+                    .filter { it.isNotBlank() && it != "*/*" && (it.contains("/") || it.startsWith(".")) }
+                    .map { if (it.startsWith(".")) "*/*" else it }
+                    .distinct()
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = if (accepts.size == 1) accepts[0] else "*/*"
+                    if (accepts.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, accepts.toTypedArray())
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, fileChooserParams.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE)
+                }
+                pendingFileCallback = filePathCallback
+                pendingFileTab = tab
+                return try {
+                    activity.startActivityForResult(intent, FILE_CHOOSER_REQUEST)
+                    true
+                } catch (e: Exception) {
+                    Log.w(TAG, "file chooser unavailable", e)
+                    cancelPendingFileChooser()
+                    false
+                }
+            }
         }
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -460,6 +505,31 @@ class KhorPagesPlugin(private var activity: Activity) : Plugin(activity) {
             }
         }
         return view
+    }
+
+    private fun cancelPendingFileChooser() {
+        val callback = pendingFileCallback ?: return
+        pendingFileCallback = null
+        pendingFileTab = null
+        try { callback.onReceiveValue(null) } catch (_: Exception) {}
+    }
+
+    private fun completeFileChooser(resultCode: Int, data: Intent?) {
+        val callback = pendingFileCallback ?: return
+        val tab = pendingFileTab
+        pendingFileCallback = null
+        pendingFileTab = null
+        if (destroyed || tab == null || records[tab] == null || resultCode != Activity.RESULT_OK || data == null) {
+            callback.onReceiveValue(null)
+            return
+        }
+        val clip = data.clipData
+        val uris: Array<Uri>? = when {
+            clip != null && clip.itemCount > 0 -> Array(clip.itemCount) { clip.getItemAt(it).uri }
+            data.data != null -> arrayOf(data.data!!)
+            else -> null
+        }
+        callback.onReceiveValue(if (uris.isNullOrEmpty()) null else uris)
     }
 
     private fun toastDownload(message: String) {
@@ -808,6 +878,7 @@ class KhorPagesPlugin(private var activity: Activity) : Plugin(activity) {
         activity.runOnUiThread {
             try {
                 val record = records.remove(args.tab)
+                if (pendingFileTab == args.tab) cancelPendingFileChooser()
                 if (record != null) {
                     record.visible = false
                     (record.view.parent as? ViewGroup)?.removeView(record.view)
