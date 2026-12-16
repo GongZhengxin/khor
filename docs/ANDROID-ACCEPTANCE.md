@@ -230,7 +230,11 @@ keystore 签名，`META-INF/ANDROIDD.SF/.RSA`，verify exit 0。release-test
     tauri` → workflow 增加 `cargo install tauri-cli --version 2.12.4 --locked`；
     随后 Maven Central 对 Kotlin 2.3.21 解析返回 HTTP 429 → workflow 设为
     单 ABI 串行（`max-parallel: 1`）并对仅 429/Too Many Requests 的失败
-    最多重试 4 次（30/60/90 秒退避），真实编译/配置错误仍立即失败。
+    最多重试 4 次（30/60/90 秒退避），真实编译/配置错误仍立即失败；
+    持续 429 的 runner 仍失败后，在 hosted runner 中配置 Google 官方
+    Maven Central 镜像（`~/.gradle/init.d` 与 `buildSrc/settings.gradle.kts`）
+    优先解析 Maven Central 产物，保留 Google/Gradle Plugin Portal/Maven
+    Central 回退，重试仅作额外保护。
   - `developer-lab`：`office-preview-webkit-1280` 的 WebKit UI 超时为
     一次非确定性失败；下一次运行通过（该分支未改 office 预览/WebKit）。
   - `ios-terminal-keyboard`：一次 `Wrong UIKit keyboard state: True` 为

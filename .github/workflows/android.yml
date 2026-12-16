@@ -88,6 +88,47 @@ jobs:
       - name: Install Tauri CLI for Gradle
         run: cargo install tauri-cli --version 2.12.4 --locked
 
+      # Maven Central rate-limits shared GitHub runners (HTTP 429). Resolve
+      # Maven Central artifacts through Google's official mirror first, while
+      # keeping the Google, Gradle Plugin Portal and Maven Central repositories
+      # as fallbacks. Also configure buildSrc, whose plugins are resolved in a
+      # nested Gradle build before the project repositories are visible.
+      - name: Configure Maven Central mirror for hosted runners
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/00-central-mirror.gradle" <<'EOF'
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          beforeSettings { settings ->
+            settings.pluginManagement.repositories {
+              clear()
+              maven { url = uri(mirror); name = 'googleMavenCentralMirror' }
+              gradlePluginPortal()
+              google()
+              mavenCentral()
+            }
+          }
+          allprojects {
+            buildscript.repositories {
+              maven { url = uri(mirror); name = 'googleMavenCentralMirror' }
+            }
+            repositories {
+              maven { url = uri(mirror); name = 'googleMavenCentralMirror' }
+            }
+          }
+          EOF
+          mkdir -p apps/gui/src-tauri/gen/android/buildSrc
+          cat > apps/gui/src-tauri/gen/android/buildSrc/settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories {
+                  maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
+                  gradlePluginPortal()
+                  google()
+                  mavenCentral()
+              }
+          }
+          EOF
+
       - name: Mobile source contracts
         run: npm run mobile:static --prefix apps/gui
 
