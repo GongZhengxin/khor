@@ -1,5 +1,9 @@
 name: Android APK
 
+# CI hardening for PR #51: the Gradle rustBuild tasks need the cargo-tauri
+# subcommand, Maven Central can rate-limit shared runners with HTTP 429, and
+# the two ABI builds run sequentially to soften dependency bursts.
+
 on:
   workflow_dispatch:
   pull_request:

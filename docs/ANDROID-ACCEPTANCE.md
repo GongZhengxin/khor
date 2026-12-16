@@ -198,3 +198,41 @@ keystore 签名，`META-INF/ANDROIDD.SF/.RSA`，verify exit 0。release-test
   API37/16KB 模拟器实际安装/运行并通过相应 smoke；但上方“仍未完成/
   阻塞”各项真实存在，**“完整迁移/真机可用”目标未完成**，保持 active，
   不作 completed 声明。
+
+## GitHub PR #51 与 CI 修复记录（2026-12-16）
+
+- 分支 `feat/android-app` 已推送至 fork `GongZhengxin/khor`；向上游
+  `colehank/khor:main` 创建 Draft PR <https://github.com/colehank/khor/pull/51>
+  （145 files，基于 `93fa599a3`，PR 上最终提交见 GitHub）。
+- 第一次运行 checks 后修复的真实失败项：
+  - `scripts`（pre-commit）：`apps/gui/native-pages/src/lib.rs`、`apps/gui/src-tauri/src/lib.rs`
+    未通过 first-party rustfmt → 用仓库固定 rustfmt 1.9.0-stable 格式化。
+  - `windows-agent-process`：`crates/node/tests/windows-process-harness/Cargo.lock`
+    未含新工作区依赖 `khor-fslock`，`cargo --locked` 拒绝更新锁文件 →
+    在 harness 锁文件补入 `khor-fslock` 包及 `khor-runtime` 依赖（本地
+    `cargo metadata --locked` 可解析，Windows 实跑因本地 TEMP 写入权限
+    受限未完成；CI Windows runner 通过）。
+  - `gui`（test:unit）：`src/main.tsx` 旧 WebView 提示页内联样式含 px
+    字面量，设计系统 px gate 失败 → 改为 React 数值 fallback（旧 WebView
+    不依赖现代 CSS tokens），`check-px`/`check-type`/tsc 本地通过。
+  - `gui`（interaction groups）：`page-retention-ui`、`browser-yield`
+    的 `@/api` stub 缺少 `BrowserPane` 新增传递依赖 `fetchTabs`/`goTab`
+    → 补齐 stub 导出；`native-events`/`native-helpers` 的 Tauri 2.11
+    快照/哈希合同与升级后的 `@tauri-apps/api 2.12.5` + `tauri 2.12.7`
+    不一致 → 更新 `scripts/fixtures/native-events/tauri-2.12.7` 快照、
+    runtime 版本/哈希断言、gate 指纹与 `check-rust-format.py` 第三方清单；
+    刷新 README。相关 gate 在最新运行中通过。
+  - `gui`（gates）：新增 `npm run page-exit` 未登记在
+    `docs/design-system/guidelines/50-gates.md` → 补充该门说明；
+    `check-gates.mjs` 本地通过。
+  - `debug APK (arm64/x86_64)`：Gradle `rustBuild*` 调 `cargo tauri
+    android android-studio-script`，CI 仅装 npm CLI 导致 `no such command:
+    tauri` → workflow 增加 `cargo install tauri-cli --version 2.12.4 --locked`；
+    随后 Maven Central 对 Kotlin 2.3.21 解析返回 HTTP 429 → workflow 设为
+    单 ABI 串行（`max-parallel: 1`）并对仅 429/Too Many Requests 的失败
+    最多重试 4 次（30/60/90 秒退避），真实编译/配置错误仍立即失败。
+  - `developer-lab`：`office-preview-webkit-1280` 的 WebKit UI 超时为
+    一次非确定性失败；下一次运行通过（该分支未改 office 预览/WebKit）。
+  - `ios-terminal-keyboard`：一次 `Wrong UIKit keyboard state: True` 为
+    iOS 模拟器键盘状态时序失败；未见该分支修改相关原生路径，等待重跑。
+  - 最终确认以 GitHub PR #51 最新提交的 checks 为准。
