@@ -12,14 +12,12 @@
 #[cfg(target_os = "android")]
 use std::collections::HashMap;
 #[cfg(target_os = "android")]
-use std::sync::{Mutex, OnceLock};
-#[cfg(target_os = "android")]
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(target_os = "android")]
+use std::sync::{Mutex, OnceLock};
 
 #[cfg(target_os = "android")]
-use khor_gui_core::web::{
-    PageNavigationError, PageNavigationPhase, PageNavigationState,
-};
+use khor_gui_core::web::{PageNavigationError, PageNavigationPhase, PageNavigationState};
 #[cfg(target_os = "android")]
 use tauri::Manager;
 
@@ -296,7 +294,14 @@ fn words_allowed(tab: &str) -> bool {
     navs()
         .lock()
         .ok()
-        .and_then(|map| map.get(tab).map(|nav| !matches!(nav.phase, PageNavigationPhase::Failed | PageNavigationPhase::Cancelled)))
+        .and_then(|map| {
+            map.get(tab).map(|nav| {
+                !matches!(
+                    nav.phase,
+                    PageNavigationPhase::Failed | PageNavigationPhase::Cancelled
+                )
+            })
+        })
         .unwrap_or(true)
 }
 
@@ -450,8 +455,14 @@ pub async fn steps<R: tauri::Runtime>(
         return Ok(None);
     }
     Ok(Some(Steps {
-        back: value.get("back").and_then(serde_json::Value::as_bool).unwrap_or(false),
-        forward: value.get("forward").and_then(serde_json::Value::as_bool).unwrap_or(false),
+        back: value
+            .get("back")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
+        forward: value
+            .get("forward")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
     }))
 }
 

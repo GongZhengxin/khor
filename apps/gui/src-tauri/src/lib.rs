@@ -3957,7 +3957,9 @@ async fn open_page(
             || host.ends_with(".tauri.localhost")
         {
             if !direct {
-                let _ = khor_gui_core::web::drop_web_borrow(&Node::root_from_env(), &borrow.session).await;
+                let _ =
+                    khor_gui_core::web::drop_web_borrow(&Node::root_from_env(), &borrow.session)
+                        .await;
             }
             return Err("only http(s) pages outside khor's own origin are allowed".into());
         }
@@ -3975,7 +3977,11 @@ async fn open_page(
         }
         let proxy = (!direct).then_some(borrow.addr.as_str());
         let browser_agent = if direct { None } else { as_a_browser(&agent) };
-        let shim = if direct { None } else { Some(khor_gui_core::web::PAGE_SHIM) };
+        let shim = if direct {
+            None
+        } else {
+            Some(khor_gui_core::web::PAGE_SHIM)
+        };
         if let Err(error) = tauri_plugin_khor_pages::open(
             &app,
             &tab,
@@ -3993,7 +3999,9 @@ async fn open_page(
         {
             android_pages::forget(&tab);
             if !direct {
-                let _ = khor_gui_core::web::drop_web_borrow(&Node::root_from_env(), &borrow.session).await;
+                let _ =
+                    khor_gui_core::web::drop_web_borrow(&Node::root_from_env(), &borrow.session)
+                        .await;
             }
             return Err(error);
         }
@@ -6940,6 +6948,8 @@ fn say_signals() {
     }
 }
 
+#[cfg(target_os = "android")]
+mod android_pages;
 #[cfg(target_os = "ios")]
 mod edit_menu;
 #[cfg(desktop)]
@@ -6952,8 +6962,6 @@ mod page_trust;
 mod phone_files;
 #[cfg(target_os = "ios")]
 mod phone_page;
-#[cfg(target_os = "android")]
-mod android_pages;
 #[cfg(target_os = "ios")]
 mod phone_pdf;
 #[cfg(target_os = "ios")]

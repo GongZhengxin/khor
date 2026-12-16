@@ -45,9 +45,14 @@ function WebViewTooOld() {
     <div
       role="alert"
       style={{
+        // Numeric fallbacks (React emits px) are deliberate: this screen is
+        // shown only when the modern CSS tokens cannot be trusted.
         minHeight: "100vh",
         boxSizing: "border-box",
-        padding: "32px 24px",
+        paddingTop: 32,
+        paddingBottom: 32,
+        paddingLeft: 24,
+        paddingRight: 24,
         background: "#f4f4ef",
         color: "#1a1a14",
         fontFamily: "sans-serif",
@@ -55,8 +60,8 @@ function WebViewTooOld() {
         lineHeight: 1.6,
       }}
     >
-      <h1 style={{ margin: "0 0 16px", fontSize: 24 }}>需要更新 Android System WebView</h1>
-      <p style={{ margin: "0 0 12px" }}>
+      <h1 style={{ marginTop: 0, marginBottom: 16, fontSize: 24 }}>需要更新 Android System WebView</h1>
+      <p style={{ marginTop: 0, marginBottom: 12 }}>
         Khor 需要支持现代 CSS 的 Android System WebView。请在 Play 商店更新
         “Android System WebView”或 Chrome，然后重新打开 Khor。
       </p>

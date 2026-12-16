@@ -76,6 +76,13 @@ jobs:
       - name: Install JS dependencies
         run: npm ci --prefix apps/gui
 
+      # The generated Gradle project's rustBuild* tasks call `cargo tauri
+      # android android-studio-script`, while the npm CLI above only provides
+      # the `tauri` command. Install the cargo subcommand so Gradle can build
+      # the Rust library for the selected Android target.
+      - name: Install Tauri CLI for Gradle
+        run: cargo install tauri-cli --version 2.12.4 --locked
+
       - name: Mobile source contracts
         run: npm run mobile:static --prefix apps/gui
 
